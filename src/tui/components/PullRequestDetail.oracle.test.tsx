@@ -76,10 +76,19 @@ function expectFits(frame: string) {
 
 describe("the review screen fits an 80x24 terminal with a box open", () => {
   // #149
-  it.fails("with a long comment being written", async () => {
+  it("with a long comment being written", async () => {
     const screen = renderDetail();
     await press(screen, "j", "c");
     screen.stdin.write("word ".repeat(200));
+    await settle();
+    expectFits(screen.lastFrame()!);
+  });
+
+  // #149
+  it("with a long inline comment being written", async () => {
+    const screen = renderDetail();
+    await press(screen, "j", "j", "C");
+    screen.stdin.write("日本語の長いコメント".repeat(100));
     await settle();
     expectFits(screen.lastFrame()!);
   });

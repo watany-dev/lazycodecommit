@@ -2,7 +2,6 @@ import { basename } from "node:path";
 import type { Approval, Difference, Evaluation, PullRequest } from "@aws-sdk/client-codecommit";
 import { Box, Text } from "ink";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import wrapAnsi from "wrap-ansi";
 import { CHECK_COLOR, CHECK_MARK, type Checks, noRun } from "../../core/checks.js";
 import type { CommentDraft, DraftTarget } from "../../core/commentDrafts.js";
 import type {
@@ -32,6 +31,7 @@ import {
 import { formatRelativeDate } from "../utils/formatDate.js";
 import type { DisplayLine } from "../utils/formatDiff.js";
 import { formatErrorMessage } from "../utils/formatError.js";
+import { wrappedRows } from "../utils/wrappedRows.js";
 import { CommentInput } from "./CommentInput.js";
 import { ConfirmPrompt } from "./ConfirmPrompt.js";
 import { ConflictDisplay } from "./ConflictDisplay.js";
@@ -1059,12 +1059,6 @@ export function PullRequestDetail({
       </Box>
     </Box>
   );
-}
-
-/** The rows `text` takes at `width`, wrapped the way Ink wraps a Text. */
-function wrappedRows(text: string, width: number): number {
-  if (!text) return 0;
-  return wrapAnsi(text, width, { trim: false, hard: true }).split("\n").length;
 }
 
 /** The first row of the thread that row `index` belongs to. */

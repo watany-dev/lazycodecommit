@@ -59,8 +59,14 @@ const branchRow = (name: string, i: number): BranchRow => ({
   lastCommit: { date: new Date(), author: "alice" },
 });
 
-function branches(names: string[]): BranchActions {
-  const rows = names.map(branchRow);
+function branches(
+  names: string[],
+  prOf: (name: string) => BranchRow["pr"] = () => undefined,
+): BranchActions {
+  const rows = names.map((n, i) => {
+    const pr = prOf(n);
+    return { ...branchRow(n, i), ...(pr ? { pr, state: "open" as const } : {}) };
+  });
   return {
     repository: "demo",
     load: async () => ({ repository: "demo", defaultBranch: names[0]!, rows }),
@@ -119,7 +125,7 @@ describe("screens fit the terminal", () => {
   }, 60_000);
 
   // #148
-  it.fails("the branch table keeps one line per branch at 80 columns", async () => {
+  it("the branch table keeps one line per branch at 80 columns", async () => {
     const t = mount(
       <BranchesApp
         actions={branches(["main", `topic/${"y".repeat(70)}`, "fix", "wip"])}
@@ -138,6 +144,71 @@ describe("screens fit the terminal", () => {
       t.app.unmount();
     }
   });
+
+  // #148
+  it.each([42, 62, 80])("a long name leaves room for the PR at %i columns", async (columns) => {
+    const long = `topic/${"y".repeat(70)}`;
+    const t = mount(
+      <BranchesApp
+        actions={branches(["main", long], (n) =>
+          n === long ? { id: "7", title: "Fix the login" } : undefined,
+        )}
+        service={{} as ReviewService}
+        start={null}
+        onCreate={vi.fn()}
+      />,
+      columns,
+      15,
+    );
+    try {
+      await vi.waitFor(() => expect(t.frame()).toContain("topic/"));
+      expectFits(t.frame(), columns, 15);
+      expect(t.frame()).toMatch(/topic\/y+… +PR .*#7 Fix the login/);
+    } finally {
+      t.app.unmount();
+    }
+  });
+
+  // #148
+  it("the branch table keeps one line per branch at any width from 40", async () => {
+    const nameOf = fc.constantFrom(
+      "fix",
+      "feature/login",
+      `topic/${"y".repeat(70)}`,
+      "日本語".repeat(10),
+      "1234",
+    );
+    await fc.assert(
+      fc.asyncProperty(
+        fc.record({
+          columns: fc.integer({ min: 40, max: 120 }),
+          rows: fc.integer({ min: 10, max: 30 }),
+        }),
+        fc.array(nameOf, { minLength: 1, maxLength: 20 }),
+        async (s, names) => {
+          const unique = ["main", ...names.map((n, i) => `${n}${i}`)];
+          const t = mount(
+            <BranchesApp
+              actions={branches(unique)}
+              service={{} as ReviewService}
+              start={null}
+              onCreate={vi.fn()}
+            />,
+            s.columns,
+            s.rows,
+          );
+          try {
+            await vi.waitFor(() => expect(t.frame()).toContain("main"));
+            expectFits(t.frame(), s.columns, s.rows);
+            expect(t.frame()).toMatch(/^ *> +\* main/m);
+          } finally {
+            t.app.unmount();
+          }
+        },
+      ),
+      { numRuns: 30 },
+    );
+  }, 60_000);
 
   // #147
   it.fails("the repository picker keeps one line per repository", async () => {

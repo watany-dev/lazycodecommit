@@ -1,6 +1,7 @@
 import { Box, Text } from "ink";
 import React, { useState } from "react";
 import { useKeys } from "../hooks/useKeys.js";
+import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { TextField } from "./TextField.js";
 
 interface Props {
@@ -18,6 +19,12 @@ interface Props {
 }
 
 export const COMMENT_MAX_LENGTH = 10240;
+/**
+ * The rows the text shows at most. The review screen keeps ten rows for a box:
+ * this, the label, the key line, the cut notice and the line naming what is
+ * being answered or edited.
+ */
+const TEXT_ROWS = 5;
 
 export function CommentInput({
   onSubmit,
@@ -33,6 +40,7 @@ export function CommentInput({
 }: Props) {
   const [value, setValue] = useState(initialValue);
   const [cut, setCut] = useState(false);
+  const terminal = useTerminalSize();
 
   useKeys((_input, key) => {
     if (error) {
@@ -93,6 +101,8 @@ export function CommentInput({
           onChange={handleChange}
           onSubmit={handleSubmit}
           maxLength={COMMENT_MAX_LENGTH}
+          // The screen's padding and the "> " take four columns.
+          window={{ width: Math.max(terminal.columns - 4, 2), rows: TEXT_ROWS }}
         />
       </Box>
       {cut && (

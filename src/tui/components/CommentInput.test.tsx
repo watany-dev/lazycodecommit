@@ -5,6 +5,29 @@ import { press, settle } from "../../testing/keys.js";
 import { COMMENT_MAX_LENGTH, CommentInput } from "./CommentInput.js";
 
 describe("CommentInput", () => {
+  // #149: the edit box opens on a comment that can hold line breaks.
+  it("shows at most five rows of a long comment with line breaks, and posts it whole", async () => {
+    const onSubmit = vi.fn();
+    const text = Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n");
+    const screen = render(
+      <CommentInput
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+        isPosting={false}
+        error={null}
+        onClearError={vi.fn()}
+        initialValue={text}
+      />,
+    );
+    const frame = screen.lastFrame()!;
+    // The label, five rows of text and the key line.
+    expect(frame.split("\n")).toHaveLength(7);
+    expect(frame).toContain("line 19");
+    expect(frame).not.toContain("line 14");
+    await press(screen, "\r");
+    expect(onSubmit).toHaveBeenCalledWith(text);
+  });
+
   it("renders input form with label and hints", () => {
     const { lastFrame } = render(
       <CommentInput
