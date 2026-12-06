@@ -126,8 +126,10 @@ async function listBranches(deps: BranchDeps, concurrency: number): Promise<Bran
   // (--depth, --single-branch) tracks only the default branch, and fetch never
   // adds the rest. Tips and dates come from git where it tracks the branch.
   const byName = new Map(tracked.map((b) => [b.name, b]));
-  const tips = await mapLimit(names, concurrency, async (name) =>
-    byName.has(name) ? byName.get(name)?.tip : api.branchCommit(ctx.repository, name),
+  const tips = await mapLimit(
+    names,
+    concurrency,
+    async (name) => byName.get(name)?.tip ?? api.branchCommit(ctx.repository, name),
   );
   // A branch deleted between the two calls has no tip; drop it.
   return names.flatMap((name, i) => {
