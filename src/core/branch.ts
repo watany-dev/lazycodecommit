@@ -4,6 +4,7 @@ import type { Git } from "../git/git.js";
 import type { Config } from "../state/config.js";
 import type { RepoContext } from "./context.js";
 import { UserError } from "./errors.js";
+import { issueBranch } from "./issues.js";
 import {
   concurrency as concurrencyOf,
   listPullRequests,
@@ -134,6 +135,7 @@ async function listBranches(deps: BranchDeps, concurrency: number): Promise<Bran
 /** Deletes the branch on CodeCommit only; local branches are left alone (spec: 操作). */
 export async function deleteRemoteBranch(row: BranchRow, deps: BranchDeps): Promise<void> {
   if (row.isDefault) throw new UserError(`${row.name} is the default branch.`);
+  refuseIssueBranch(row.name, deps.config);
   if (row.state === "open") {
     throw new UserError(`${row.name} has an open pull request (#${row.pr?.id}).`);
   }
@@ -168,6 +170,7 @@ export async function deleteBranchByName(
   ]);
   if (tip === undefined) throw new UserError(`${ctx.repository} has no branch named ${name}.`);
   if (name === defaultBranch) throw new UserError(`${name} is the default branch.`);
+  refuseIssueBranch(name, deps.config);
   await refuseOpen(name, deps);
   if (deps.confirm) {
     const question = `Delete ${name} (${tip.slice(0, 7)}) on CodeCommit?`;
@@ -186,6 +189,14 @@ export async function deleteBranchByName(
   }
   await deleteAndDrop(name, deps);
   return { tip };
+}
+
+/** Deleting it drops every issue; lazycc leaves that to a deliberate git push. */
+function refuseIssueBranch(name: string, config: Config): void {
+  if (name !== issueBranch(config)) return;
+  throw new UserError(
+    `${name} holds this repository's issues (ADR 0011). Delete it with git push origin --delete ${name} if you mean to drop them.`,
+  );
 }
 
 async function refuseOpen(name: string, deps: BranchDeps): Promise<void> {

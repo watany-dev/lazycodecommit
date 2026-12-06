@@ -43,7 +43,7 @@ export interface IssueDeps {
   readonly now: () => Date;
 }
 
-function issueBranch(config: Config): string {
+export function issueBranch(config: Config): string {
   return config.issues?.branch ?? DEFAULT_BRANCH;
 }
 
@@ -283,15 +283,17 @@ export async function createIssue(deps: IssueDeps, input: NewIssue): Promise<Iss
   if (!title) throw new UserError("An issue needs a title");
   const author = await deps.api.callerArn();
   const created = deps.now().toISOString();
-  let tried: number | undefined;
+  let tried: Change<Issue> | undefined;
   return commitChange(deps, undefined, async (tip) => {
-    if (tried !== undefined) {
-      const landed = await readIssue(deps, tip, tried);
-      if (landed && !isUnreadable(landed) && landed.created === created && landed.author === author)
-        return { message: "", files: [], result: landed };
+    // Our commit landed only if the number we tried holds exactly our text:
+    // the same caller can create another issue in the same moment.
+    const at = tried?.files[0];
+    if (tried && at) {
+      const landed = await deps.api.getFile(deps.repository, tip, at.path);
+      if (landed && decoder.decode(landed) === at.content)
+        return { message: "", files: [], result: tried.result };
     }
     const number = ((await issueNumbers(deps, tip))[0] ?? 0) + 1;
-    tried = number;
     const fields: [string, string][] = [
       ["title", title],
       ["state", "open"],
@@ -301,11 +303,12 @@ export async function createIssue(deps: IssueDeps, input: NewIssue): Promise<Iss
     const labels = input.labels.map(oneLine).filter(Boolean);
     if (labels.length > 0) fields.push(["labels", labels.join(", ")]);
     const text = formatFrontMatter(fields, input.body);
-    return {
+    tried = {
       message: `issue #${number}: create`,
       files: [{ path: issuePath(number), content: text }],
       result: parseIssue(number, issuePath(number), text) as Issue,
     };
+    return tried;
   });
 }
 

@@ -1985,6 +1985,10 @@ describe("branch delete", () => {
     ["main", "main is the default branch."],
     ["topic", "topic has an open pull request (#3)."],
     ["missing", "demo has no branch named missing."],
+    [
+      "issues",
+      "issues holds this repository's issues (ADR 0011). Delete it with git push origin --delete issues if you mean to drop them.",
+    ],
   ])("refuses %s before asking", async (name, message) => {
     const { api, deleted } = deleting();
     const r = await cli(["branch", "delete", name], { api, interactive: true });

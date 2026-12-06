@@ -186,6 +186,20 @@ describe("deleteRemoteBranch", () => {
     expect(deleteBranch).not.toHaveBeenCalled();
   });
 
+  it("refuses the issue branch, configured or not", async () => {
+    const deleteBranch = vi.fn(async () => {});
+    const api = fakeApi([], { deleteBranch });
+    await expect(deleteRemoteBranch({ ...row, name: "issues" }, deps({ api }))).rejects.toThrow(
+      "issues holds this repository's issues (ADR 0011)",
+    );
+    const tracker = { ...deps({ api }), config: { issues: { branch: "tracker" } } };
+    await expect(deleteRemoteBranch({ ...row, name: "tracker" }, tracker)).rejects.toThrow(
+      "tracker holds this repository's issues",
+    );
+    await deleteRemoteBranch({ ...row, name: "issues" }, tracker);
+    expect(deleteBranch).toHaveBeenCalledTimes(1);
+  });
+
   // The row can be minutes old. Deleting on it would drop commits pushed since,
   // or the source of a PR opened since.
   it("refuses when the branch moved since the row was read", async () => {
