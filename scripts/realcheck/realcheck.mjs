@@ -640,6 +640,7 @@ async function lastActivity() {
     comments.inline = r.out?.comment?.commentId;
     return ok(r);
   });
+  await fileLevelComment(id, target());
   await step("self", "reply", async () =>
     ok(
       await api(
@@ -875,6 +876,47 @@ async function commentsAfterPush(id, before, pr) {
     typeof pair === "string"
       ? pair
       : `${holds(pair) ? "returns" : "lacks"} them (${pair.length} comments)`,
+  );
+}
+
+/**
+ * #157: Location.filePosition is optional in the API reference, and the console
+ * can comment on a file as a whole. lazycc reads a missing filePosition as a
+ * comment on the whole file; this records what CodeCommit stores and returns.
+ */
+async function fileLevelComment(id, target) {
+  const title =
+    "A comment on a file as a whole: what GetCommentsForPullRequest returns (aws/review.ts getComments)";
+  const posted = await api(
+    "PostCommentForPullRequest (file level)",
+    new cc.PostCommentForPullRequestCommand({
+      ...target,
+      content: "realcheck: whole file",
+      location: { filePath: "src/a.txt", relativeFileVersion: "AFTER" },
+    }),
+  );
+  if (!posted.ok)
+    return record("comments.file-level", title, "INFO", `post refused: ${ok(posted)}`);
+  const commentId = posted.out.comment?.commentId;
+  const read = await api(
+    "GetCommentsForPullRequest (file level)",
+    new cc.GetCommentsForPullRequestCommand({ pullRequestId: id }),
+  );
+  const thread = read.ok
+    ? (read.out.commentsForPullRequestData ?? []).find((t) =>
+        (t.comments ?? []).some((c) => c.commentId === commentId),
+      )
+    : undefined;
+  record(
+    "comments.file-level",
+    title,
+    "INFO",
+    read.ok
+      ? `posted as ${JSON.stringify(posted.out.location)}, read back as ${JSON.stringify(thread?.location ?? null)}`
+      : ok(read),
+  );
+  manual.push(
+    `File-level comment: during --keep, comment on src/a.txt as a whole in the console (the icon next to the file name) and check that \`lazycc pr view ${id} --comments\` lists it as "src/a.txt" (no ":0") and the review screen shows it under the file's header.`,
   );
 }
 
