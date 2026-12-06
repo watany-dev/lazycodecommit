@@ -19,6 +19,7 @@
     "build": "bun run build.ts",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "test:e2e": "vitest run -c vitest.e2e.config.ts",
     "mutation": "mutator",
     "lint": "oxlint -c .oxlintrc.json --tsconfig ./tsconfig.json --import-plugin --deny-warnings .",
     "format": "biome check --write .",
@@ -33,7 +34,7 @@
     "realcheck": "node scripts/realcheck/realcheck.mjs",
     "realcheck:mock": "node scripts/realcheck/mock-run.mjs",
     "perf:real": "node scripts/perf/real.mjs",
-    "ci": "bun run lint && bun run format:check && bun run typecheck && bun run dead-code && bun run audit && bun run test:coverage && bun run build && bun run smoke && bun run startup && bun run lint:workflows && bun run lint:semgrep"
+    "ci": "bun run lint && bun run format:check && bun run typecheck && bun run dead-code && bun run audit && bun run test:coverage && bun run build && bun run test:e2e && bun run smoke && bun run startup && bun run lint:workflows && bun run lint:semgrep"
   },
   "repository": {
     "type": "git",
@@ -51,6 +52,7 @@
     "@types/node": "20.19.43",
     "@types/react": "19.3.0",
     "@vitest/coverage-v8": "5.1.0",
+    "@xterm/headless": "6.0.0",
     "aws-sdk-client-mock": "^4.1.0",
     "fast-check": "^4.10.2",
     "ink": "6.8.0",

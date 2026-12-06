@@ -334,7 +334,8 @@ for how the old commands map to the new ones.
 ## Development
 
 Requires [Bun](https://bun.sh) (version in `package.json` `packageManager`)
-and [uv](https://docs.astral.sh/uv/) for the workflow linters.
+and [uv](https://docs.astral.sh/uv/) for the workflow linters; `python3` and
+`git` for the end-to-end scenarios.
 
 ```bash
 bun install
@@ -343,7 +344,8 @@ bun run ci   # everything CI checks, before every push
 
 See [docs/dev/ci.md](docs/dev/ci.md) for the pipeline and release process,
 and [docs/dev/spec.ja.md](docs/dev/spec.ja.md) for the specification
-(Japanese). [docs/dev/real-aws-check.md](docs/dev/real-aws-check.md) runs
+(Japanese). [docs/dev/e2e.md](docs/dev/e2e.md) drives the built CLI on a
+pseudo-terminal through whole scenarios. [docs/dev/real-aws-check.md](docs/dev/real-aws-check.md) runs
 everything against a throwaway CodeCommit repository on real AWS and writes
 one report. [docs/dev/emulator.md](docs/dev/emulator.md) points lazycc and
 realcheck at AWS Emulator, for trying it without an AWS account (not a
