@@ -1,5 +1,6 @@
-import { Box, Text, useApp, useStdout } from "ink";
+import { Box, Text, type TextProps, useApp, useStdout } from "ink";
 import { useEffect, useState } from "react";
+import stringWidth from "string-width";
 import {
   type BranchActions,
   type BranchRow,
@@ -19,6 +20,7 @@ import { App as ReviewApp } from "./ReviewApp.js";
 import { type TopSwitch, topSwitch } from "./top.js";
 import { formatRelativeDate } from "./utils/formatDate.js";
 import { formatErrorMessage, screenErrorText } from "./utils/formatError.js";
+import { wrappedRows } from "./utils/wrappedRows.js";
 
 /** How the screen opens: on the table, on a PR just created, or with a note from a failed create. */
 export type BranchesStart =
@@ -38,7 +40,8 @@ interface Props {
 
 type Note = { readonly text: string; readonly error?: boolean };
 
-const CHROME_LINES = 7;
+/** The title, the filter line and the blank line above the bottom line. */
+const CHROME_LINES = 3;
 
 export function BranchesApp({ actions, service, start, onCreate, onSwitch }: Props) {
   const { exit } = useApp();
@@ -204,14 +207,35 @@ export function BranchesApp({ actions, service, start, onCreate, onSwitch }: Pro
       />
     );
 
-  const height = Math.max((stdout.rows || 24) - CHROME_LINES, 3);
+  const bottom: { text: string; style: TextProps } = confirmDelete
+    ? {
+        text: `Delete origin/${printable(confirmDelete.name)} on CodeCommit? (Enter/y, Esc/n)`,
+        style: { color: "yellow" },
+      }
+    : busy || (loading && table)
+      ? { text: "Working...", style: { color: "cyan" } }
+      : note
+        ? { text: printable(note.text), style: note.error ? { color: "red" } : {} }
+        : {
+            text: `Enter review o new PR d delete${actions.switchBranch ? " Space switch" : ""} / filter R refresh u URL${onSwitch ? " r repositories 1 home 3 browse" : ""} q quit ? help`,
+            style: { dimColor: true },
+          };
+  const width = Math.max((stdout.columns || 80) - 2, 1);
+  // The bottom line wraps rather than lose words: count its rows.
+  const height = Math.max((stdout.rows || 24) - CHROME_LINES - wrappedRows(bottom.text, width), 3);
   const top = windowStart(index, height, rows.length);
   const visible = rows.slice(top, top + height);
-  const nameWidth = Math.min(Math.max(8, ...rows.map((r) => r.name.length)) + 2, 40);
+  // From the whole table, so the columns hold still while a filter is typed.
+  const all = table?.rows ?? [];
+  const layout = branchLayout(
+    width,
+    Math.max(8, ...all.map((r) => stringWidth(printable(r.name)))),
+    all.some((r) => r.pr || r.rules || targetLabel(r)),
+  );
 
   return (
     <Box flexDirection="column" paddingX={1}>
-      <Text bold color="cyan">
+      <Text bold color="cyan" wrap="truncate">
         lazycc — branches of {actions.repository}
       </Text>
       <FilterLine state={filterBox} />
@@ -223,69 +247,102 @@ export function BranchesApp({ actions, service, start, onCreate, onSwitch }: Pro
         <Text dimColor>{filter ? "No branch matches." : "No branches."}</Text>
       ) : (
         visible.map((row) => (
-          <BranchLine key={row.name} row={row} selected={row === selected} nameWidth={nameWidth} />
+          <BranchLine key={row.name} row={row} selected={row === selected} layout={layout} />
         ))
       )}
       <Box marginTop={1}>
-        {confirmDelete ? (
-          <Text color="yellow">
-            Delete origin/{printable(confirmDelete.name)} on CodeCommit? (Enter/y, Esc/n)
-          </Text>
-        ) : busy || (loading && table) ? (
-          <Text color="cyan">Working...</Text>
-        ) : note ? (
-          <Text {...(note.error ? { color: "red" } : {})}>{printable(note.text)}</Text>
-        ) : (
-          <Text dimColor>
-            Enter review o new PR d delete{actions.switchBranch ? " Space switch" : ""} / filter R
-            refresh u URL{onSwitch ? " r repositories 1 home 3 browse" : ""} q quit ? help
-          </Text>
-        )}
+        <Text {...bottom.style}>{bottom.text}</Text>
       </Box>
     </Box>
   );
 }
 
+/** Cursor, state, ahead/behind and last commit: the columns beside the name and PR. */
+const FIXED = { cursor: 2, state: 8, counts: 10, last: 18 };
+/** The name column, with its "* " default mark and two cells of gap. */
+const NAME = { min: 14, max: 44 };
+/** What a long name leaves to the PR column, when a row has a PR to show. */
+const MIN_PR = 16;
+
+interface BranchLayout {
+  readonly width: number;
+  readonly name: number;
+  readonly counts: boolean;
+  readonly last: boolean;
+  readonly pr: number;
+}
+
+/**
+ * Column widths for a row `width` cells wide whose widest name is `widest`
+ * cells. The name column gives way first, down to NAME.min, keeping MIN_PR
+ * for a PR if any; then the last commit and the ahead/behind columns go, still
+ * keeping MIN_PR. The PR column takes what is left.
+ */
+function branchLayout(width: number, widest: number, hasPr: boolean): BranchLayout {
+  const base = FIXED.cursor + FIXED.state + NAME.min + (hasPr ? MIN_PR : 0);
+  const last = width >= base + FIXED.counts + FIXED.last;
+  const counts = width >= base + FIXED.counts;
+  const others = FIXED.cursor + FIXED.state + (counts ? FIXED.counts : 0) + (last ? FIXED.last : 0);
+  const name = Math.max(
+    NAME.min,
+    Math.min(widest + 4, NAME.max, width - others - (hasPr ? MIN_PR : 0)),
+  );
+  return { width, name, counts, last, pr: Math.max(width - others - name, 0) };
+}
+
 function BranchLine({
   row,
   selected,
-  nameWidth,
+  layout,
 }: {
   row: BranchRow;
   selected: boolean;
-  nameWidth: number;
+  layout: BranchLayout;
 }) {
   const name = `${row.isDefault ? "* " : "  "}${printable(row.name)}`;
   return (
-    <Box>
-      <Text color="cyan">{selected ? "> " : "  "}</Text>
-      <Box width={nameWidth + 2} flexShrink={0}>
+    <Box width={layout.width} overflow="hidden">
+      <Box width={FIXED.cursor} flexShrink={0}>
+        <Text color="cyan">{selected ? ">" : " "}</Text>
+      </Box>
+      <Box width={layout.name} flexShrink={0} paddingRight={2}>
         <Text bold={row.isDefault} wrap="truncate">
           {name}
         </Text>
       </Box>
-      <Box width={8} flexShrink={0}>
+      <Box width={FIXED.state} flexShrink={0}>
         <Text color={STATE_COLOR[row.state]} dimColor={row.state === "none"}>
           {STATE_LABEL[row.state]}
         </Text>
       </Box>
-      <Box width={10} flexShrink={0}>
-        <Text>{row.ahead === undefined ? "" : `↑${row.ahead} ↓${row.behind}`}</Text>
-      </Box>
-      <Box width={18} flexShrink={0}>
-        <Text dimColor wrap="truncate">
-          {row.lastCommit
-            ? `${formatRelativeDate(row.lastCommit.date)} ${printable(row.lastCommit.author)}`
-            : ""}
-        </Text>
-      </Box>
-      <Text wrap="truncate">
-        {row.pr ? `#${row.pr.id} ${printable(row.pr.title)}` : ""}
-        {row.rules ? (
-          <Text color={row.rules.approved ? "green" : "yellow"}> {rulesSummary(row.rules)}</Text>
-        ) : null}
-        {targetLabel(row) ? <Text color="yellow"> {targetLabel(row)}</Text> : null}
-      </Text>
+      {layout.counts ? (
+        <Box width={FIXED.counts} flexShrink={0}>
+          <Text>{row.ahead === undefined ? "" : `↑${row.ahead} ↓${row.behind}`}</Text>
+        </Box>
+      ) : null}
+      {layout.last ? (
+        <Box width={FIXED.last} flexShrink={0}>
+          <Text dimColor wrap="truncate">
+            {row.lastCommit
+              ? `${formatRelativeDate(row.lastCommit.date)} ${printable(row.lastCommit.author)}`
+              : ""}
+          </Text>
+        </Box>
+      ) : null}
+      {layout.pr > 0 ? (
+        <Box width={layout.pr} flexShrink={0}>
+          <Text wrap="truncate">
+            {row.pr ? `#${row.pr.id} ${printable(row.pr.title)}` : ""}
+            {row.rules ? (
+              <Text color={row.rules.approved ? "green" : "yellow"}>
+                {" "}
+                {rulesSummary(row.rules)}
+              </Text>
+            ) : null}
+            {targetLabel(row) ? <Text color="yellow"> {targetLabel(row)}</Text> : null}
+          </Text>
+        </Box>
+      ) : null}
     </Box>
   );
 }
