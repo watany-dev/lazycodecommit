@@ -1,5 +1,11 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["src/cli.ts", "scripts/*.mjs", "scripts/realcheck/*.mjs"],
-  "ignoreBinaries": ["uvx", "script"]
+  "entry": [
+    "src/cli.ts",
+    "scripts/*.mjs",
+    "scripts/realcheck/*.mjs",
+    "scripts/demo/{record.ts,render.mjs}"
+  ],
+  "ignoreBinaries": ["uvx", "script", "ffmpeg"],
+  "ignoreDependencies": ["playwright"]
 }
