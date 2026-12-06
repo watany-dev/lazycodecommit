@@ -25,7 +25,7 @@ Nothing reaches AWS, `~/.aws`, `~/.config/lazycc` or git's global config.
 
 | File | Scenarios |
 | --- | --- |
-| `review.e2e.test.ts` | Inline comment on the right line, reply, reaction, approve, squash merge; close after confirming (and not on cancel); a source that moved refuses to merge with the guidance; a long burst of mixed text (Japanese, emoji with a modifier, a combining mark) posts exactly; a character split byte by byte across reads; Ctrl+C from a text box; drafts kept across quitting, posted once each, in order |
+| `review.e2e.test.ts` | Inline comment on the right line, reply, reaction, approve, squash merge; close after confirming (and not on cancel); a source that moved refuses to merge with the guidance; a long burst of mixed text (Japanese, emoji with a modifier, a combining mark) posts exactly; a character split byte by byte across reads; Enter typed ahead in the same read as the text posts; a bracketed paste stays in the box; Ctrl+C from a text box; drafts kept across quitting, posted once each, in order |
 | `home.e2e.test.ts` | Awaiting my approval vs my PRs, unread mark cleared by opening; an approved PR leaves "awaiting"; `R` shows PRs opened and closed elsewhere, and keeps the cursor on its PR (#136); `/` filter; `w` in the picker rewrites the config's `repos` |
 | `branches.e2e.test.ts` | PR state per branch; `d` deletes on CodeCommit only after confirming; refuses the default branch and a branch with an open PR; `Space` switches the clone; `Enter` opens the PR; `o` runs `pr create` and opens the new PR |
 | `browse.e2e.test.ts` | Folders, files and back; `b` to another branch; scrolling a long file; a missing path |
@@ -33,8 +33,7 @@ Nothing reaches AWS, `~/.aws`, `~/.config/lazycc` or git's global config.
 
 A known bug is pinned by a scenario named "a known bug (#issue)" that asserts
 today's wrong behavior: it fails once the bug is fixed, and the fix rewrites it
-to assert the right one. Now: #137 (Enter typed in the same read as the text)
-and #140 (no redraw on resize until a key).
+to assert the right one. Now: #140 (no redraw on resize until a key).
 
 ## Writing a scenario
 

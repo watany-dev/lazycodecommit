@@ -8,7 +8,7 @@ import { CommentInput } from "./components/CommentInput.js";
 import { FilterLine, useFilter } from "./components/FilterLine.js";
 import { TextField } from "./components/TextField.js";
 import { KeysProvider, useKeys } from "./hooks/useKeys.js";
-import { deliveries, keyStream, splitKeys } from "./keyStream.js";
+import { keyReader, keyStream, splitKeys } from "./keyStream.js";
 
 describe("splitKeys", () => {
   it("splits a burst into keys, keeping escape sequences whole", () => {
@@ -35,12 +35,45 @@ describe("splitKeys", () => {
   });
 });
 
-describe("deliveries", () => {
-  it("keeps a paste whole but splits typing and a held key", () => {
-    expect(deliveries("hello, world")).toEqual(["hello, world"]);
-    expect(deliveries("/rea")).toEqual(["/", "r", "e", "a"]);
-    expect(deliveries("jjjjjjjjjjjj")).toHaveLength(12);
-    expect(deliveries("jjjjjjjjj\u001b[Ak")).toHaveLength(11);
+describe("keyReader", () => {
+  const PASTE_START = "\u001b[200~";
+  const PASTE_END = "\u001b[201~";
+
+  it("hands over typing key by key, however long, Enter and Tab included", () => {
+    // Keys queued over a slow link, or an IME commit and Enter, arrive in one read (#137).
+    expect(keyReader()("first draft\r")).toEqual([..."first draft", "\r"]);
+    expect(keyReader()("日本語のコメントです\t")).toEqual([..."日本語のコメントです", "\t"]);
+    expect(keyReader()("jjjjjjjjj\u001b[Ak")).toHaveLength(11);
+  });
+
+  it("keeps a bracketed paste whole, and the keys around it apart", () => {
+    expect(keyReader()(`a${PASTE_START}line one\rline two${PASTE_END}\r`)).toEqual([
+      "a",
+      "line one\rline two",
+      "\r",
+    ]);
+  });
+
+  it("keeps a paste that spans reads whole, even with its end marker split", () => {
+    const read = keyReader();
+    expect(read(`${PASTE_START}first `)).toEqual([]);
+    expect(read("half\u001b[20")).toEqual([]);
+    expect(read(`1~x`)).toEqual(["first half", "x"]);
+  });
+
+  it("keeps a paste whole when its start marker is split across reads", () => {
+    const read = keyReader();
+    expect(read("a\u001b[20")).toEqual(["a"]);
+    expect(read("0~x\ry")).toEqual([]);
+    expect(read(PASTE_END)).toEqual(["x\ry"]);
+    // What looked like a marker's start but was not goes on as keys.
+    expect(read("\u001b[2")).toEqual([]);
+    expect(read("~")).toEqual(["\u001b[2~"]);
+    expect(read("j\u001b")).toEqual(["j", "\u001b"]);
+  });
+
+  it("drops an empty paste", () => {
+    expect(keyReader()(`${PASTE_START}${PASTE_END}j`)).toEqual(["j"]);
   });
 });
 
@@ -69,13 +102,15 @@ function terminal() {
   stdout.on("data", (d) => {
     frame = String(d);
   });
-  return { source, stdout, frame: () => frame };
+  // Where keyStream switches the terminal's modes, apart from Ink's frames.
+  const modes = { write: vi.fn() };
+  return { source, stdout, modes, frame: () => frame };
 }
 
 describe("keyStream", () => {
   it("gives each key of a burst to the handler of the render before it", async () => {
     const t = terminal();
-    const stdin = keyStream(t.source as unknown as NodeJS.ReadStream);
+    const stdin = keyStream(t.source as unknown as NodeJS.ReadStream, t.modes);
     const app = render(
       <KeysProvider>
         <Counter />
@@ -97,9 +132,26 @@ describe("keyStream", () => {
     expect(t.source.unref).toHaveBeenCalled();
   });
 
+  it("turns bracketed paste on with raw mode and off again with it", async () => {
+    const t = terminal();
+    const app = render(
+      <KeysProvider>
+        <Counter />
+      </KeysProvider>,
+      {
+        stdin: keyStream(t.source as unknown as NodeJS.ReadStream, t.modes),
+        stdout: t.stdout as unknown as NodeJS.WriteStream,
+        debug: true,
+      },
+    );
+    await vi.waitFor(() => expect(t.modes.write).toHaveBeenCalledWith("\u001b[?2004h"));
+    app.unmount();
+    expect(t.modes.write).toHaveBeenLastCalledWith("\u001b[?2004l");
+  });
+
   it("keeps a character whose UTF-8 bytes arrive in two reads", async () => {
     const t = terminal();
-    const stdin = keyStream(t.source as unknown as NodeJS.ReadStream);
+    const stdin = keyStream(t.source as unknown as NodeJS.ReadStream, t.modes);
     const app = render(
       <KeysProvider>
         <Counter />
@@ -119,7 +171,7 @@ describe("keyStream", () => {
     // Ink holds a lone Esc until the next turn, to tell it from the start of a
     // sequence; the next key must not reach it in time to make an Alt chord.
     const t = terminal();
-    const stdin = keyStream(t.source as unknown as NodeJS.ReadStream);
+    const stdin = keyStream(t.source as unknown as NodeJS.ReadStream, t.modes);
     const seen: string[] = [];
     function Recorder() {
       useKeys((input, key) => {
@@ -147,7 +199,7 @@ describe("keyStream", () => {
       <KeysProvider>
         <Counter />
       </KeysProvider>,
-      { ...options, stdin: keyStream(t.source as unknown as NodeJS.ReadStream) },
+      { ...options, stdin: keyStream(t.source as unknown as NodeJS.ReadStream, t.modes) },
     );
     t.source.write("j");
     await vi.waitFor(() => expect(t.frame()).toContain("count=1"), { timeout: 2000 });
@@ -156,7 +208,7 @@ describe("keyStream", () => {
       <KeysProvider>
         <Counter />
       </KeysProvider>,
-      { ...options, stdin: keyStream(t.source as unknown as NodeJS.ReadStream) },
+      { ...options, stdin: keyStream(t.source as unknown as NodeJS.ReadStream, t.modes) },
     );
     await vi.waitFor(() => expect(t.frame()).toContain("count=0"), { timeout: 2000 });
     t.source.write("jj");
@@ -166,7 +218,7 @@ describe("keyStream", () => {
 
   it("stops reading the terminal while no screen takes input", async () => {
     const t = terminal();
-    const stdin = keyStream(t.source as unknown as NodeJS.ReadStream);
+    const stdin = keyStream(t.source as unknown as NodeJS.ReadStream, t.modes);
     stdin.ref();
     stdin.unref();
     expect(t.source.listenerCount("data")).toBe(0);
@@ -178,7 +230,7 @@ describe("keyStream", () => {
 function mount(node: React.ReactNode) {
   const t = terminal();
   const app = render(<KeysProvider>{node}</KeysProvider>, {
-    stdin: keyStream(t.source as unknown as NodeJS.ReadStream),
+    stdin: keyStream(t.source as unknown as NodeJS.ReadStream, t.modes),
     stdout: t.stdout as unknown as NodeJS.WriteStream,
     debug: true,
   });
@@ -243,12 +295,22 @@ describe("text fields behind keyStream", () => {
     t.app.unmount();
   });
 
+  it("posts on an Enter typed ahead in the same chunk as a long text (#137)", async () => {
+    const onSubmit = vi.fn();
+    const t = comment(onSubmit);
+    t.source.write("typed ahead\r");
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith("typed ahead"), {
+      timeout: 2000,
+    });
+    t.app.unmount();
+  });
+
   it("turns line breaks in a paste into spaces and drops other control characters", async () => {
-    // A long chunk stays whole, Enter and Backspace in it too: they must not
+    // A paste stays whole, Enter and Backspace in it too: they must not
     // land in the one-line box, nor reach the terminal when it is drawn.
     const onSubmit = vi.fn();
     const t = comment(onSubmit);
-    t.source.write("first line\r\nsecond\tline\u007f\u009b2J");
+    t.source.write("\u001b[200~first line\r\nsecond\tline\u007f\u009b2J\u001b[201~");
     await vi.waitFor(() => expect(t.frame()).toContain("> first line second line2J"), {
       timeout: 2000,
     });
