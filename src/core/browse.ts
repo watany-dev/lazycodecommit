@@ -102,7 +102,7 @@ export async function openPath(ref: string, path: string, deps: BrowseDeps): Pro
       // GetFolder and GetCommit take no abbreviated ID (realcheck, 2026-11-18).
       if (SHORT_COMMIT_ID.test(ref))
         throw new UserError(
-          `${ctx.repository} has no commit ${ref}. CodeCommit takes only full 40-character commit IDs.`,
+          `${ctx.repository} has no branch ${ref}. For a commit, CodeCommit takes only full 40-character IDs.`,
         );
       throw new UserError(`${ctx.repository} has no branch or commit named ${ref}.`);
     }
@@ -110,7 +110,7 @@ export async function openPath(ref: string, path: string, deps: BrowseDeps): Pro
   }
 }
 
-/** A full or abbreviated commit ID; anything else is taken as a branch. */
+/** A full or abbreviated commit ID, unless a branch has that name; anything else is a branch. */
 const COMMIT_ID = /^[0-9a-f]{7,40}$/i;
 const encode = (s: string) => s.split("/").map(encodeURIComponent).join("/");
 
@@ -119,8 +119,9 @@ export function browseConsoleUrl(
   repository: string,
   ref: string,
   path: string,
+  branches: ReadonlySet<string> = new Set(),
 ): string {
-  const at = COMMIT_ID.test(ref) ? ref : `refs/heads/${encode(ref)}`;
+  const at = COMMIT_ID.test(ref) && !branches.has(ref) ? ref : `refs/heads/${encode(ref)}`;
   return repositoryConsoleUrl(region, repository, `browse/${at}/--/${encode(path)}`);
 }
 
@@ -143,11 +144,22 @@ export async function browseActions(
   const startRef = ref ?? (await api.defaultBranch(ctx.repository));
   if (!startRef)
     throw new UserError(`${ctx.repository} has no default branch yet (is it empty?). Pass --ref.`);
+  // consoleUrl is sync, so the branch names a hex-looking ref is checked against are
+  // fetched when such a ref is opened (or the picker lists them).
+  let known: ReadonlySet<string> | undefined;
+  const branches = async () => {
+    const list = (await api.listBranches(ctx.repository)).toSorted();
+    known = new Set(list);
+    return list;
+  };
   return {
     repository: ctx.repository,
     startRef,
-    open: (at, path) => openPath(at, path, deps),
-    branches: async () => (await api.listBranches(ctx.repository)).toSorted(),
-    consoleUrl: (at, path) => browseConsoleUrl(region, ctx.repository, at, path),
+    open: async (at, path) => {
+      if (!known && COMMIT_ID.test(at)) await branches();
+      return openPath(at, path, deps);
+    },
+    branches,
+    consoleUrl: (at, path) => browseConsoleUrl(region, ctx.repository, at, path, known),
   };
 }

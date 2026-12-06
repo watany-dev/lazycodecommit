@@ -100,6 +100,10 @@ describe("browseConsoleUrl", () => {
           const decodedAt = (at ?? "").split("/").map(decodeURIComponent).join("/");
           expect(decodedAt === ref || decodedAt === `refs/heads/${ref}`).toBe(true);
           expect((file ?? "").split("/").map(decodeURIComponent).join("/")).toBe(p);
+          // A ref that is a branch is always written as one (#156).
+          expect(browseConsoleUrl(region, repo, ref, p, new Set([ref]))).toContain(
+            `/browse/refs/heads/`,
+          );
         },
       ),
       { numRuns: 2000 },
