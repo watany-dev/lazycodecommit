@@ -253,7 +253,6 @@ export interface BranchActions {
   /** `fetch` first runs `git fetch --prune origin` inside a clone (Ctrl+r). */
   load(opts: { readonly fetch: boolean }): Promise<BranchTable>;
   deleteBranch(row: BranchRow): Promise<void>;
-  /** Why d refuses the row, without asking first. */
   refusal(row: BranchRow): string | undefined;
   /** `git switch`; inside a clone only. */
   readonly switchBranch?: (row: BranchRow) => Promise<void>;
