@@ -212,7 +212,7 @@ lazycc branch は、各ブランチに PR があるか、消してよいかを1�
 | ahead/behind | デフォルトブランチとの差 | git rev-list --left-right --count(clone 内のみ) |
 | 最終コミット | 日時と作者 | git for-each-ref(clone 内のみ) |
 
-clone 内ではリモート追跡ブランチの情報を使う。R で git fetch origin と PR 情報の再取得を行う。
+ブランチの一覧は clone 内でも ListBranches で取る。clone 内では、リモート追跡ブランチがあるブランチはその先端と最終コミットを使う。--depth や --single-branch の clone のように追跡していないブランチは、先端を GetBranch で取り、ahead/behind と最終コミットは空にする。R で git fetch origin と PR 情報の再取得を行う。
 
 ### 状態の判定
 | 状態 | 条件 |

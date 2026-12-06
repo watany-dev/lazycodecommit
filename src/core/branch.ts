@@ -55,8 +55,8 @@ interface Branch {
 }
 
 /**
- * The branch × PR table (spec: ブランチ×PR 対応表). Inside a clone the branches,
- * tips and dates come from origin's remote-tracking refs; outside, from the API.
+ * The branch × PR table (spec: ブランチ×PR 対応表). The branches come from the
+ * API; inside a clone, tips and dates from origin's remote-tracking refs.
  */
 export async function loadBranchTable(deps: BranchDeps): Promise<BranchTable> {
   const { api, git, ctx, config } = deps;
@@ -117,19 +117,25 @@ export async function loadBranchTable(deps: BranchDeps): Promise<BranchTable> {
 }
 
 async function listBranches(deps: BranchDeps, concurrency: number): Promise<Branch[]> {
-  if (deps.ctx.clone) {
-    return (await deps.git.remoteBranches()).map((b) => ({
-      name: b.name,
-      tip: b.tip,
-      lastCommit: { date: b.date, author: b.author },
-    }));
-  }
-  const names = await deps.api.listBranches(deps.ctx.repository);
-  const tips = await mapLimit(names, concurrency, (name) =>
-    deps.api.branchCommit(deps.ctx.repository, name),
+  const { api, git, ctx } = deps;
+  const [names, tracked] = await Promise.all([
+    api.listBranches(ctx.repository),
+    ctx.clone ? git.remoteBranches() : [],
+  ]);
+  // The names come from CodeCommit even in a clone: a single-branch clone
+  // (--depth, --single-branch) tracks only the default branch, and fetch never
+  // adds the rest. Tips and dates come from git where it tracks the branch.
+  const byName = new Map(tracked.map((b) => [b.name, b]));
+  const tips = await mapLimit(names, concurrency, async (name) =>
+    byName.has(name) ? byName.get(name)?.tip : api.branchCommit(ctx.repository, name),
   );
   // A branch deleted between the two calls has no tip; drop it.
-  return names.flatMap((name, i) => (tips[i] ? [{ name, tip: tips[i] }] : []));
+  return names.flatMap((name, i) => {
+    const tip = tips[i];
+    if (!tip) return [];
+    const b = byName.get(name);
+    return [{ name, tip, ...(b ? { lastCommit: { date: b.date, author: b.author } } : {}) }];
+  });
 }
 
 /** Deletes the branch on CodeCommit only; local branches are left alone (spec: 操作). */
