@@ -29,3 +29,7 @@ updates:
       # CloudShell's Node 20 (engines.node). Minor and patch updates still come.
       - dependency-name: "ink"
         update-types: ["version-update:semver-major"]
+      # string-width 9 and later need Node 22 (engines), and the version is
+      # pinned to carry patches/string-width@*.patch. Same reason as Ink above.
+      - dependency-name: "string-width"
+        update-types: ["version-update:semver-major"]
