@@ -34,6 +34,7 @@
     "realcheck": "node scripts/realcheck/realcheck.mjs",
     "realcheck:mock": "node scripts/realcheck/mock-run.mjs",
     "perf:real": "node scripts/perf/real.mjs",
+    "demo": "bun run build && bun scripts/demo/record.ts /tmp/lazycc-demo.cast && node scripts/demo/render.mjs /tmp/lazycc-demo.cast docs/demo.gif",
     "ci": "bun run lint && bun run format:check && bun run typecheck && bun run dead-code && bun run audit && bun run test:coverage && bun run build && bun run test:e2e && bun run smoke && bun run startup && bun run lint:workflows && bun run lint:semgrep"
   },
   "repository": {
@@ -53,6 +54,7 @@
     "@types/react": "19.3.3",
     "@vitest/coverage-v8": "5.1.2",
     "@xterm/headless": "6.0.0",
+    "@xterm/xterm": "6.0.0",
     "aws-sdk-client-mock": "^4.1.0",
     "fast-check": "^4.11.0",
     "ink": "6.8.0",

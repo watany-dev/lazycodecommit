@@ -1,4 +1,9 @@
-/** Access key id → caller, as the mock tells callers apart. */
-export const USERS: Record<string, { readonly arn: string; readonly limited?: boolean }>;
+type Caller = { readonly arn: string; readonly limited?: boolean };
 
-export function startMockServer(gitRoot: string): Promise<{ url: string; close(): void }>;
+/** Access key id → caller, as the mock tells callers apart. */
+export const USERS: Record<string, Caller>;
+
+export function startMockServer(
+  gitRoot: string,
+  options?: { users?: Record<string, Caller> },
+): Promise<{ url: string; close(): void; setLag(seconds: number): void }>;

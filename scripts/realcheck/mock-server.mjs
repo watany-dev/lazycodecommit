@@ -16,12 +16,8 @@ export const USERS = {
   AKIDLIMITED: { arn: `arn:aws:iam::${ACCOUNT}:user/carol`, limited: true },
 };
 
-const STS_IDENTITY = new Map(
-  Object.values(USERS).map((u) => [
-    u,
-    `<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult><Arn>${u.arn}</Arn><UserId>AIDMOCK</UserId><Account>${ACCOUNT}</Account></GetCallerIdentityResult><ResponseMetadata><RequestId>mock</RequestId></ResponseMetadata></GetCallerIdentityResponse>`,
-  ]),
-);
+const stsIdentity = (u) =>
+  `<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult><Arn>${u.arn}</Arn><UserId>AIDMOCK</UserId><Account>${ACCOUNT}</Account></GetCallerIdentityResult><ResponseMetadata><RequestId>mock</RequestId></ResponseMetadata></GetCallerIdentityResponse>`;
 const STS_DENIED =
   '<ErrorResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><Error><Type>Sender</Type><Code>InvalidClientTokenId</Code><Message>The security token included in the request is invalid.</Message></Error><RequestId>mock</RequestId></ErrorResponse>';
 
@@ -32,7 +28,9 @@ class ApiError extends Error {
   }
 }
 
-const now = () => Date.now() / 1000;
+// Seconds the mock's clock runs behind, so a seed script can date what it creates in the past.
+let lag = 0;
+const now = () => Date.now() / 1000 - lag;
 const b64 = (buf) => Buffer.from(buf).toString("base64");
 const strip = (ref) => ref.replace("refs/heads/", "");
 /** A PR as CodeCommit returns it, without the mock's bookkeeping. */
@@ -81,7 +79,8 @@ function checkSize(content) {
     throw new ApiError("CommentContentSizeLimitExceededException", "comment too long");
 }
 
-export function startMockServer(gitRoot) {
+/** `users` replaces the USERS table (access key id → caller), as the demo recording does. */
+export function startMockServer(gitRoot, { users: callers = USERS } = {}) {
   mkdirSync(gitRoot, { recursive: true });
   const repos = new Map();
   const prs = new Map();
@@ -727,12 +726,12 @@ export function startMockServer(gitRoot) {
     req.on("end", () => {
       const auth = req.headers.authorization ?? "";
       const [, key, region] = /Credential=([^/]+)\/\d+\/([^/]+)\//.exec(auth) ?? [];
-      const caller = USERS[key];
+      const caller = callers[key];
       const target = String(req.headers["x-amz-target"] ?? "");
       if (!target) {
-        // STS (query protocol): only GetCallerIdentity, answered from the fixed USERS table.
+        // STS (query protocol): only GetCallerIdentity, answered from the users table.
         res.writeHead(caller ? 200 : 403, { "content-type": "text/xml" });
-        res.end(caller ? STS_IDENTITY.get(caller) : STS_DENIED);
+        res.end(caller ? stsIdentity(caller) : STS_DENIED);
         return;
       }
       const [prefix, op] = target.split(".");
@@ -768,7 +767,14 @@ export function startMockServer(gitRoot) {
 
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
-      resolve({ url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() });
+      resolve({
+        url: `http://127.0.0.1:${server.address().port}`,
+        close: () => server.close(),
+        /** Dates what is created from now on this many seconds in the past. */
+        setLag: (seconds) => {
+          lag = seconds;
+        },
+      });
     });
   });
 }
