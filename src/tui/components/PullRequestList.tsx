@@ -1,9 +1,10 @@
-import { Box, Text, useStdout } from "ink";
+import { Box, Text } from "ink";
 import React, { useEffect, useMemo, useState } from "react";
 import type { PullRequestDisplayStatus, PullRequestSummary } from "../../core/review.js";
 import { shortArn } from "../../core/text.js";
 import { useKeys } from "../hooks/useKeys.js";
 import { useQuit } from "../hooks/useQuit.js";
+import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { isBottom, isTop } from "../listKeys.js";
 import { formatRelativeDate } from "../utils/formatDate.js";
 import { windowStart } from "./FilterLine.js";
@@ -76,7 +77,7 @@ export function PullRequestList({
   onNextPage,
   onPreviousPage,
 }: Props) {
-  const { stdout } = useStdout();
+  const terminal = useTerminalSize();
   const quit = useQuit();
   const [isSearching, setIsSearching] = useState(false);
   const [cursor, setCursor] = useState(0);
@@ -157,7 +158,7 @@ export function PullRequestList({
   });
 
   const label = statusLabel(statusFilter);
-  const height = Math.max((stdout.rows || 24) - CHROME_LINES, 3);
+  const height = Math.max(terminal.rows - CHROME_LINES, 3);
   const top = windowStart(cursor, height, filteredPullRequests.length);
 
   return (

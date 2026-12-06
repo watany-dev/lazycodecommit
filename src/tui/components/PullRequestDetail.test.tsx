@@ -8253,6 +8253,7 @@ describe("PullRequestDetail", () => {
       // At 74 columns the words take three rows where the characters fit in two.
       for (const columns of [26, 50, 74, 120]) {
         Object.defineProperty(screen.stdout, "columns", { value: columns, configurable: true });
+        screen.stdout.emit("resize");
         await press(screen, "j", "k");
         expect(screen.lastFrame()!.split("\n").length).toBeLessThanOrEqual(24);
       }

@@ -1,9 +1,10 @@
-import { Box, Text, useStdout } from "ink";
+import { Box, Text } from "ink";
 import { useEffect, useState } from "react";
 import type { HomeActions } from "../../core/home.js";
 import { printable } from "../../core/text.js";
 import { useKeys } from "../hooks/useKeys.js";
 import { useQuit } from "../hooks/useQuit.js";
+import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { isBottom, isTop } from "../listKeys.js";
 import { formatErrorMessage } from "../utils/formatError.js";
 import { FilterLine, useFilter, windowStart } from "./FilterLine.js";
@@ -21,7 +22,7 @@ const CHROME_LINES = 7;
 
 /** spec: リポジトリ選択. Enter shows one repository, w (un)watches it, p lists its PRs. */
 export function RepoPicker({ actions, current, onSelect, onOpenList, onBack }: Props) {
-  const { stdout } = useStdout();
+  const terminal = useTerminalSize();
   const [names, setNames] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [watched, setWatched] = useState(actions.watched());
@@ -79,7 +80,7 @@ export function RepoPicker({ actions, current, onSelect, onOpenList, onBack }: P
     else if (selected && input === "p") onOpenList(selected);
   });
 
-  const height = Math.max((stdout.rows || 24) - CHROME_LINES, 3);
+  const height = Math.max(terminal.rows - CHROME_LINES, 3);
   const top = windowStart(index, height, rows.length);
 
   return (
