@@ -169,8 +169,8 @@ export function startMockServer(gitRoot, { users: callers = USERS } = {}) {
   const tip = (repo, branch) =>
     tryGit(repo, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`]);
   const commitOf = (repo, spec) => {
-    // CodeCommit takes no abbreviated commit ID.
-    if (/^[0-9a-f]{7,39}$/i.test(spec))
+    // CodeCommit takes no abbreviated commit ID; a branch of that name is still a branch.
+    if (/^[0-9a-f]{7,39}$/i.test(spec) && !branches(repo).includes(spec))
       throw new ApiError("CommitDoesNotExistException", `Could not find commit ${spec}`);
     const id = tryGit(repo, ["rev-parse", "--verify", `${spec}^{commit}`]);
     if (!id) throw new ApiError("CommitDoesNotExistException", `Could not find commit ${spec}`);
