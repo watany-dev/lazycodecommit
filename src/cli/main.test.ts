@@ -482,13 +482,15 @@ describe("pr diff", () => {
       git: {
         diff: async (before, after) => {
           asked.push(`${before}..${after}`);
-          return "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n";
+          return Buffer.from("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n");
         },
       },
     });
     expect(r.code).toBe(0);
     expect(asked).toEqual(["mb..s3"]);
-    expect(r.written.toString()).toBe("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n");
+    expect(r.written.toString()).toBe(
+      "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n",
+    );
   });
 
   // #144: a patch for a CRLF file applies only with its CRs.
@@ -496,7 +498,11 @@ describe("pr diff", () => {
     const blobs: Record<string, string> = { b1: "a\r\nb\r\n", b2: "a\r\nc\r\n" };
     const api = fakeApi([pullRequest({ id: "3" })], {
       differences: async () => [
-        { path: "f.txt", before: { id: "b1", mode: "100644" }, after: { id: "b2", mode: "100644" } },
+        {
+          path: "f.txt",
+          before: { id: "b1", mode: "100644" },
+          after: { id: "b2", mode: "100644" },
+        },
       ],
       blob: async (_r: string, id: string) => new TextEncoder().encode(blobs[id]),
     });
@@ -510,11 +516,28 @@ describe("pr diff", () => {
     );
   });
 
+  // #143: a file that is not UTF-8 came out as U+FFFD.
+  it("writes the bytes of a file that is not UTF-8 as they are, and U+FFFD for them in JSON", async () => {
+    const api = fakeApi([pullRequest({ id: "3" })], {
+      differences: async () => [{ path: "f.txt", after: { id: "b1", mode: "100644" } }],
+      blob: async () => Uint8Array.from([0x63, 0x61, 0x66, 0xe9, 0x0a]),
+    });
+    const setup = { api, git: { topLevel: async () => null } };
+    const r = await cli(["pr", "diff", "3", "-R", "demo"], setup);
+    expect(r.written.subarray(-6)).toEqual(Buffer.from([0x2b, 0x63, 0x61, 0x66, 0xe9, 0x0a]));
+    const value = json((await cli(["pr", "diff", "3", "-R", "demo", "--json"], setup)).out);
+    expect((value as { diff: string }).diff).toContain("+caf\ufffd\n");
+  });
+
   it("shows each CR as ^M on a terminal, so a change of line endings is visible", async () => {
     const blobs: Record<string, string> = { b1: "a\n", b2: "a\r\n" };
     const api = fakeApi([pullRequest({ id: "3" })], {
       differences: async () => [
-        { path: "f.txt", before: { id: "b1", mode: "100644" }, after: { id: "b2", mode: "100644" } },
+        {
+          path: "f.txt",
+          before: { id: "b1", mode: "100644" },
+          after: { id: "b2", mode: "100644" },
+        },
       ],
       blob: async (_r: string, id: string) => new TextEncoder().encode(blobs[id]),
     });

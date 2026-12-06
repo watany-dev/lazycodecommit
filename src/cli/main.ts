@@ -833,11 +833,13 @@ async function runCommand(
       case "pr diff": {
         const pr = await resolvePullRequest(positionals[0], prDeps);
         const diff = await pullRequestDiff(pr, { api, ...(ctx.clone ? { git } : {}) });
-        if (json) print({ pullRequest: prJson(pr, region), diff });
+        // JSON holds text: bytes that are not UTF-8 become U+FFFD there.
+        const text = () => new TextDecoder().decode(diff);
+        if (json) print({ pullRequest: prJson(pr, region), diff: text() });
         // A patch is exact or git apply refuses it; only a terminal needs its
         // controls made visible, and a CR shown too, or CRLF would read as LF.
-        else if (!io.outIsTerminal) io.write(new TextEncoder().encode(diff));
-        else if (diff) io.out(diff.replaceAll("\r", "^M").replace(/\n$/, ""));
+        else if (!io.outIsTerminal) io.write(diff);
+        else if (diff.length > 0) io.out(text().replaceAll("\r", "^M").replace(/\n$/, ""));
         return 0;
       }
       case "pr view": {

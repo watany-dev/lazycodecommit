@@ -4,6 +4,9 @@ import { GitError } from "../git/git.js";
 import { fakeApi, fakeGit, pullRequest } from "../testing/fakes.js";
 import { pullRequestDiff } from "./diff.js";
 
+const diffText = async (...args: Parameters<typeof pullRequestDiff>) =>
+  Buffer.from(await pullRequestDiff(...args)).toString();
+
 const enc = (s: string) => new TextEncoder().encode(s);
 
 /** An API whose GetDifferences answers `changes` and whose GetBlob reads `blobs` by id. */
@@ -29,13 +32,13 @@ describe("pullRequestDiff from the API", () => {
   it("diffs from the merge base, as git diff base..source would", async () => {
     const { api, calls } = apiWith([], {});
     const pr = pullRequest({ mergeBase: "mb", destinationCommit: "d1", sourceCommit: "s1" });
-    expect(await pullRequestDiff(pr, { api })).toBe("");
+    expect(await diffText(pr, { api })).toBe("");
     expect(calls).toEqual(["differences demo mb s1"]);
   });
 
   it("falls back to the destination tip when CodeCommit gives no merge base", async () => {
     const { api, calls } = apiWith([], {});
-    await pullRequestDiff(pullRequest({ destinationCommit: "d1" }), { api });
+    await diffText(pullRequest({ destinationCommit: "d1" }), { api });
     expect(calls).toEqual(["differences demo d1 s1"]);
   });
 
@@ -46,7 +49,7 @@ describe("pullRequestDiff from the API", () => {
       b1: before,
       b2: after,
     });
-    expect(await pullRequestDiff(pullRequest(), { api })).toBe(
+    expect(await diffText(pullRequest(), { api })).toBe(
       [
         "diff --git a/src/a.txt b/src/a.txt",
         "--- a/src/a.txt",
@@ -72,7 +75,7 @@ describe("pullRequestDiff from the API", () => {
       b1: `${lines.join("\n")}\n`,
       b2: `${after.join("\n")}\n`,
     });
-    const out = await pullRequestDiff(pullRequest(), { api });
+    const out = await diffText(pullRequest(), { api });
     expect(out.split("\n").filter((l) => l.startsWith("@@"))).toEqual([
       "@@ -1,11 +1,11 @@",
       "@@ -17,7 +17,7 @@",
@@ -87,7 +90,7 @@ describe("pullRequestDiff from the API", () => {
       ],
       { n: "#!/bin/sh\necho hi\n", o: "gone\n" },
     );
-    expect(await pullRequestDiff(pullRequest(), { api })).toBe(
+    expect(await diffText(pullRequest(), { api })).toBe(
       [
         "diff --git a/new.sh b/new.sh",
         "new file mode 100755",
@@ -109,7 +112,7 @@ describe("pullRequestDiff from the API", () => {
 
   it("writes an empty new file as its header alone", async () => {
     const { api } = apiWith([{ path: "e", after: side("n") }], { n: "" });
-    expect(await pullRequestDiff(pullRequest(), { api })).toBe(
+    expect(await diffText(pullRequest(), { api })).toBe(
       "diff --git a/e b/e\nnew file mode 100644\n",
     );
   });
@@ -119,7 +122,7 @@ describe("pullRequestDiff from the API", () => {
       b1: "a\nb",
       b2: "a\nb\n",
     });
-    expect(await pullRequestDiff(pullRequest(), { api })).toBe(
+    expect(await diffText(pullRequest(), { api })).toBe(
       [
         "diff --git a/f b/f",
         "--- a/f",
@@ -136,7 +139,7 @@ describe("pullRequestDiff from the API", () => {
 
   it("writes a mode change, and no hunk when the blob is the same", async () => {
     const { api } = apiWith([{ path: "run", before: side("x"), after: side("x", "100755") }], {});
-    expect(await pullRequestDiff(pullRequest(), { api })).toBe(
+    expect(await diffText(pullRequest(), { api })).toBe(
       "diff --git a/run b/run\nold mode 100644\nnew mode 100755\n",
     );
   });
@@ -149,7 +152,7 @@ describe("pullRequestDiff from the API", () => {
       ],
       { p1: new Uint8Array([1, 0, 2]), p2: "now text\n", p3: new Uint8Array([0]) },
     );
-    expect(await pullRequestDiff(pullRequest(), { api })).toBe(
+    expect(await diffText(pullRequest(), { api })).toBe(
       [
         "diff --git a/img.png b/img.png",
         "Binary files a/img.png and b/img.png differ",
@@ -166,7 +169,7 @@ describe("pullRequestDiff from the API", () => {
       [{ path: "lib", before: side("c1", "160000"), after: side("c2", "160000") }],
       {},
     );
-    expect(await pullRequestDiff(pullRequest(), { api })).toBe(
+    expect(await diffText(pullRequest(), { api })).toBe(
       [
         "diff --git a/lib b/lib",
         "--- a/lib",
@@ -187,7 +190,7 @@ describe("pullRequestDiff from the API", () => {
       ],
       { "1": "x\n" },
     );
-    const out = await pullRequestDiff(pullRequest(), { api });
+    const out = await diffText(pullRequest(), { api });
     expect(out.split("\n").filter((l) => l.startsWith("diff --git"))).toEqual([
       "diff --git a/a b/a",
       "diff --git a/b b/b",
@@ -206,12 +209,12 @@ describe("pullRequestDiff in a clone", () => {
     const git = fakeGit({
       diff: async (before, after) => {
         calls.push(`${before}..${after}`);
-        return "diff --git a/x b/x\n";
+        return Buffer.from("diff --git a/x b/x\n");
       },
     });
     const { api, calls: apiCalls } = apiWith([], {});
     const pr = pullRequest({ mergeBase: "mb" });
-    expect(await pullRequestDiff(pr, { api, git })).toBe("diff --git a/x b/x\n");
+    expect(await diffText(pr, { api, git })).toBe("diff --git a/x b/x\n");
     expect(calls).toEqual(["mb..s1"]);
     expect(apiCalls).toEqual([]);
   });
@@ -223,7 +226,7 @@ describe("pullRequestDiff in a clone", () => {
       },
     });
     const { api, calls } = apiWith([{ path: "f", after: side("n") }], { n: "x\n" });
-    const out = await pullRequestDiff(pullRequest(), { api, git });
+    const out = await diffText(pullRequest(), { api, git });
     expect(calls).toEqual(["differences demo d1 s1"]);
     expect(out).toContain("+x");
   });
