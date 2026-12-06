@@ -297,13 +297,25 @@ describe("createGit", () => {
     ] as const)
       sh(work, "config", key, value);
     await mkdir(join(work, "sub"));
-    const patch = await createGit(join(work, "sub")).diff(base, head);
+    const patch = Buffer.from(await createGit(join(work, "sub")).diff(base, head)).toString();
     expect(patch).not.toContain("\x1b");
     expect(patch.split("\n").filter((l) => l.startsWith("diff --git"))).toEqual([
       "diff --git a/f.txt b/f.txt",
       "diff --git a/moved.txt b/moved.txt",
     ]);
     await expect(createGit(work).diff("nope", head)).rejects.toBeInstanceOf(GitError);
+  });
+
+  // #143: decoding as UTF-8 turned these bytes into U+FFFD.
+  it("writes the bytes of a file that is not UTF-8 as they are", async () => {
+    const base = sh(work, "rev-parse", "HEAD");
+    await writeFile(join(work, "latin1.txt"), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
+    sh(work, "add", "latin1.txt");
+    sh(work, "commit", "-q", "-m", "latin1");
+    const patch = await createGit(work).diff(base, sh(work, "rev-parse", "HEAD"));
+    expect(Buffer.from(patch).includes(Buffer.from([0x2b, 0x63, 0x61, 0x66, 0xe9, 0x0a]))).toBe(
+      true,
+    );
   });
 
   it("keeps blob ids that start or end with zeros", async () => {

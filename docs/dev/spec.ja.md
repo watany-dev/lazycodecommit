@@ -58,7 +58,7 @@ git が知らないことだけを扱い、git でできることは git に任�
 | lazycc pr create | 現在のブランチから PR を作る | --repo と --head の指定で可 |
 | lazycc pr list | PR 一覧を出す。--state open\|closed(既定 open)、-L, --limit(既定 30)。-L N は作成が新しい N 件を、最終更新の新しい順に並べて出す(gh pr list と同じく作成順で絞る) | 可 |
 | lazycc pr view [id] | PR を開く。ID 省略時は現在のブランチの PR。--comments でコメントのスレッドをコメント ID 付きで出す(端末でも TUI を開かずに出す) | ID 指定で可 |
-| lazycc pr diff [id] | PR の変更を unified diff で出す。範囲はレビュー画面と同じくマージベースからソースコミットまで。clone 内でコミットが手元にあれば git diff の出力をそのまま、なければ GetDifferences と GetBlob から git と同じ形式で組み立てる。端末でも TUI を開かない。--json は PR と diff 全文を出す | ID 指定で可 |
+| lazycc pr diff [id] | PR の変更を unified diff で出す。範囲はレビュー画面と同じくマージベースからソースコミットまで。clone 内でコミットが手元にあれば git diff の出力をそのまま、なければ GetDifferences と GetBlob から git と同じ形式で組み立てる。端末でも TUI を開かない。標準出力が端末でなければ diff をそのまま出し、git apply に渡せる。端末では制御文字を見える形にし、CR も ^M で示す(改行コードだけの変更が見える)。ファイルの中身は文字コードを問わずバイトのまま扱う。--json は PR と diff 全文を出す。JSON は文字列なので、UTF-8 でないバイトはそこでは U+FFFD になる | ID 指定で可 |
 | lazycc pr status | 現在のブランチの PR の承認とコンフリクトの状況を出す。PR がなければその旨を出して終了コード 0 | 不可 |
 | lazycc pr checkout <id> | PR のソースブランチを fetch して切り替える | 不可 |
 | lazycc pr comment [id] | PR にコメントする。本文は -b、-F、端末ではエディタ。閉じた PR にもコメントできる。--path と --line で行にコメントする(既定は変更後の行、--before で変更前の行)。--reply-to で返信、--edit で編集(エディタは元の本文から始める)、--delete で削除する。削除は端末では確認し、--yes で確認を省く | ID 指定で可 |
