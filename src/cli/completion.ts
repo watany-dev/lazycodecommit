@@ -10,6 +10,12 @@ const FLAG_VALUES: Record<string, readonly string[]> = {
   state: ["open", "closed"],
   protocol: ["https", "ssh", "grc"],
 };
+/** Commands whose flag takes other words than FLAG_VALUES gives. */
+const COMMAND_FLAG_VALUES: Record<string, Record<string, readonly string[]>> = {
+  "issue list": { state: ["open", "closed", "all"] },
+};
+const valuesOf = (command: string, long: string) =>
+  COMMAND_FLAG_VALUES[command]?.[long] ?? FLAG_VALUES[long];
 const FILE_FLAGS = new Set(["body-file"]);
 /** Commands whose positional argument is one of a few words. */
 const POSITIONAL_VALUES: Record<string, readonly string[]> = { completion: SHELLS };
@@ -75,10 +81,18 @@ function bash(commands: Record<string, Options>): string {
     const pattern = [...new Set(all.filter(pick).flatMap(spellings))].join("|");
     if (pattern) valueCases.push(`    ${pattern}) ${action} ;;`);
   };
+  const reply = (values: readonly string[]) =>
+    `COMPREPLY=($(compgen -W "${words(values)}" -- "$cur"))`;
   for (const [long, values] of Object.entries(FLAG_VALUES)) {
+    const overrides = Object.entries(COMMAND_FLAG_VALUES).flatMap(([command, byFlag]) => {
+      const own = byFlag[long];
+      return own ? [`"${command}") ${reply(own)} ;; `] : [];
+    });
     addCase(
       (f) => f.long === long,
-      `COMPREPLY=($(compgen -W "${words(values)}" -- "$cur")); return`,
+      overrides.length > 0
+        ? `case "$cmd" in ${overrides.join("")}*) ${reply(values)} ;; esac; return`
+        : `${reply(values)}; return`,
     );
   }
   addCase((f) => FILE_FLAGS.has(f.long), `COMPREPLY=($(compgen -f -- "$cur")); return`);
@@ -136,9 +150,9 @@ complete -F _lazycc lazycc lazycodecommit
 `;
 }
 
-function fishFlag(f: Flag): string {
+function fishFlag(f: Flag, command = ""): string {
   const short = f.short ? ` -s ${f.short}` : "";
-  const values = FLAG_VALUES[f.long];
+  const values = valuesOf(command, f.long);
   const value = !f.takesValue
     ? ""
     : FILE_FLAGS.has(f.long)
@@ -182,7 +196,7 @@ function fish(commands: Record<string, Options>): string {
         : `__fish_seen_subcommand_from ${noun}`;
     const positional = POSITIONAL_VALUES[command];
     if (positional) lines.push(c(condition, `-a '${words(positional)}'`));
-    for (const f of flags(options)) lines.push(c(condition, fishFlag(f)));
+    for (const f of flags(options)) lines.push(c(condition, fishFlag(f, command)));
   }
   lines.push("complete -c lazycodecommit -w lazycc");
   return `${lines.join("\n")}\n`;
