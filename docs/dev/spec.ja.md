@@ -212,7 +212,7 @@ lazycc branch は、各ブランチに PR があるか、消してよいかを1�
 | ahead/behind | デフォルトブランチとの差 | git rev-list --left-right --count(clone 内のみ) |
 | 最終コミット | 日時と作者 | git for-each-ref(clone 内のみ) |
 
-clone 内ではリモート追跡ブランチの情報を使う。R で git fetch origin と PR 情報の再取得を行う。
+ブランチの一覧は clone 内でも ListBranches で取る。clone 内では、リモート追跡ブランチがあるブランチはその先端と最終コミットを使う。--depth や --single-branch の clone のように追跡していないブランチは、先端を GetBranch で取り、ahead/behind と最終コミットは空にする。R で git fetch origin と PR 情報の再取得を行う。
 
 ### 状態の判定
 | 状態 | 条件 |
@@ -346,6 +346,7 @@ lazycc browse は、clone していないリポジトリのツリーとファイ
 
 - CodeCommit にはまとめて提出する API がないため、下書きを作った順に PostCommentForPullRequest と PostCommentReply で 1 件ずつ投稿する。他人には 1 件ずつ届く。
 - c / C / R の入力欄で Enter は即時投稿、Tab は下書きとして保存する。
+- 先打ちや IME の確定と同時に押した Enter / Tab も、1 キーずつ打ったときと同じに扱う。貼り付けは端末の bracketed paste で見分け、改行は空白にして入力欄に入れる。bracketed paste に対応しない端末では貼り付けも 1 キーずつ届くので、改行のところで投稿される(#137)。
 - 入力欄は 10240 文字（JS の文字列長、UTF-16 単位）まで。貼り付けが上限を超えたら入る分だけ残し、切ったことを表示する。CodeCommit が何で数えるかは realcheck の comment.limit で確かめる(#99)。
 - 入力欄は端末の幅で折り返し、カーソルのある行を含む 5 行までを見せる。長いコメントでも画面が端末の行数を超えない。
 - D で下書きの一覧を開く。Enter で該当行に移る、e で編集、d で破棄(確認あり)、S でまとめて投稿(確認あり)。

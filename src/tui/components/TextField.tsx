@@ -80,7 +80,7 @@ export function TextField({ value, onChange, onSubmit, maxLength = Infinity, win
 
 /**
  * A paste arrives whole, Enter, Tab and Backspace in it included (keyStream
- * keeps a long chunk together). Line breaks and tabs become spaces in the one-line
+ * keeps a bracketed paste together). Line breaks and tabs become spaces in the one-line
  * box; other control characters would move the terminal's cursor when drawn.
  */
 function oneLine(input: string): string {

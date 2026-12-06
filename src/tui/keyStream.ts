@@ -10,18 +10,45 @@ export function splitKeys(chunk: string): string[] {
   return chunk.match(KEY) ?? [];
 }
 
-/** Longer than this, text with no escape sequence is a paste, not typing. */
-const PASTE = 8;
+// Bracketed paste: with it on, the terminal wraps pasted text in these markers.
+const PASTE_START = "\u001b[200~";
+const PASTE_END = "\u001b[201~";
 
 /**
- * How a chunk reaches the app: key by key, except a paste, which stays whole
- * (as Ink documents) so a text field takes it at once. A held key ("jjjjjjjjjj")
- * is not a paste however long.
+ * How reads reach the app: key by key, except a bracketed paste, which stays
+ * whole (as Ink documents) so a text field takes it at once, line breaks as
+ * text. Telling a paste by its length took typed-ahead text and its Enter for
+ * one (#137). A paste can span reads; the reader holds it until its end marker.
  */
-export function deliveries(chunk: string): string[] {
-  const keys = splitKeys(chunk);
-  const paste = keys.length > PASTE && !chunk.includes("\u001b") && keys.some((k) => k !== keys[0]);
-  return paste ? [chunk] : keys;
+export function keyReader(): (text: string) => string[] {
+  let held = "";
+  return (text) => {
+    const out: string[] = [];
+    let rest = held + text;
+    for (;;) {
+      const start = rest.indexOf(PASTE_START);
+      if (start < 0) {
+        // A read can end inside the start marker. A lone Esc is not held: it is the Esc key.
+        held = partialStart(rest);
+        return [...out, ...splitKeys(rest.slice(0, rest.length - held.length))];
+      }
+      out.push(...splitKeys(rest.slice(0, start)));
+      const end = rest.indexOf(PASTE_END, start);
+      if (end < 0) {
+        held = rest.slice(start);
+        return out;
+      }
+      const paste = rest.slice(start + PASTE_START.length, end);
+      if (paste) out.push(paste);
+      rest = rest.slice(end + PASTE_END.length);
+    }
+  };
+}
+
+function partialStart(text: string): string {
+  for (let n = PASTE_START.length - 1; n >= 2; n--)
+    if (text.endsWith(PASTE_START.slice(0, n))) return PASTE_START.slice(0, n);
+  return "";
 }
 
 type Source = NodeJS.ReadStream;
@@ -33,7 +60,7 @@ type Source = NodeJS.ReadStream;
  * CloudShell's) counted as one key or none, and a key that arrived before the
  * re-render reached the previous render's handler.
  */
-export function keyStream(source: Source): Source {
+export function keyStream(source: Source, terminal: { write(s: string): unknown }): Source {
   const queue: string[] = [];
   let waiting = false;
   const stream = new Readable({ objectMode: true, read() {} });
@@ -55,14 +82,17 @@ export function keyStream(source: Source): Source {
   };
   // A read can end inside a character's UTF-8 bytes; the decoder keeps them for the next one.
   const decoder = new StringDecoder("utf8");
+  const read = keyReader();
   const onData = (data: Buffer | string) => {
-    queue.push(...deliveries(typeof data === "string" ? data : decoder.write(data)));
+    queue.push(...read(typeof data === "string" ? data : decoder.write(data)));
     if (!waiting) next();
   };
   return Object.assign(stream, {
     isTTY: source.isTTY,
     setRawMode(mode: boolean) {
       source.setRawMode(mode);
+      // On only while a screen reads keys, so a shell or editor run between screens gets plain pastes.
+      terminal.write(mode ? "\u001b[?2004h" : "\u001b[?2004l");
       return this;
     },
     setEncoding() {

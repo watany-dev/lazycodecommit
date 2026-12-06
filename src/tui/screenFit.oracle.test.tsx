@@ -38,7 +38,7 @@ function mount(node: ReactElement, columns: number, rows: number) {
     frame = String(d);
   });
   const app = render(<KeysProvider>{node}</KeysProvider>, {
-    stdin: keyStream(source as unknown as NodeJS.ReadStream),
+    stdin: keyStream(source as unknown as NodeJS.ReadStream, { write: vi.fn() }),
     stdout: stdout as unknown as NodeJS.WriteStream,
     debug: true,
   });
