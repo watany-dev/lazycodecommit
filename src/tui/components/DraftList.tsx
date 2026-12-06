@@ -52,7 +52,8 @@ export function DraftList({
   const postable = drafts.filter((d) => d.problem?.kind !== "moved").length;
   // Three rows are the title, the key line and a notice; a draft with a problem takes two.
   const perDraft = drafts.some((d) => d.problem) ? 2 : 1;
-  const height = Math.max(Math.floor((rows - 3) / perDraft), 1);
+  // While editing, the comment box takes the rows: only the draft being edited stays.
+  const height = mode === "edit" ? 1 : Math.max(Math.floor((rows - 3) / perDraft), 1);
   const top = windowStart(cursor, height, drafts.length);
 
   useEffect(() => {

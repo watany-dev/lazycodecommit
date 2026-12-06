@@ -145,7 +145,7 @@ export async function browseActions(
   if (!startRef)
     throw new UserError(`${ctx.repository} has no default branch yet (is it empty?). Pass --ref.`);
   // consoleUrl is sync, so the branch names a hex-looking ref is checked against are
-  // fetched when such a ref is opened (or the picker lists them).
+  // fetched once, when such a ref is first opened (or each time the picker lists them).
   let known: ReadonlySet<string> | undefined;
   const branches = async () => {
     const list = (await api.listBranches(ctx.repository)).toSorted();
@@ -156,7 +156,10 @@ export async function browseActions(
     repository: ctx.repository,
     startRef,
     open: async (at, path) => {
-      if (!known && COMMIT_ID.test(at)) await branches();
+      if (!known && SHORT_COMMIT_ID.test(at)) {
+        // Only the console URL depends on it: without ListBranches, browse still opens.
+        await branches().catch(() => {});
+      }
       return openPath(at, path, deps);
     },
     branches,

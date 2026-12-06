@@ -34,10 +34,9 @@ export function ConflictDisplay({
           <Text> </Text>
           {shown.map((file) => (
             // Cut at the start: the file name is the part to keep.
-            <Text key={file} wrap="truncate-start">
-              {" "}
-              {printable(file)}
-            </Text>
+            <Box key={file} paddingLeft={1}>
+              <Text wrap="truncate-start">{printable(file)}</Text>
+            </Box>
           ))}
           {shown.length < conflictFiles.length && (
             <Text dimColor> and {conflictFiles.length - shown.length} more</Text>

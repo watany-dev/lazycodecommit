@@ -255,6 +255,17 @@ describe("browseActions", () => {
     expect(actions.consoleUrl("cafe1234", "")).toContain("/browse/cafe1234/--/");
   });
 
+  it("still opens a hex-looking ref when the branches cannot be listed", async () => {
+    const d = deps({
+      listBranches: async () => {
+        throw Object.assign(new Error("denied"), { name: "AccessDeniedException" });
+      },
+    });
+    const actions = await browseActions(d, "us-east-1", "cafe1234");
+    expect((await actions.open("cafe1234", "")).kind).toBe("folder");
+    expect(actions.consoleUrl("cafe1234", "")).toContain("/browse/cafe1234/--/");
+  });
+
   it("skips the default branch lookup when a ref is given", async () => {
     let asked = false;
     const d = deps({

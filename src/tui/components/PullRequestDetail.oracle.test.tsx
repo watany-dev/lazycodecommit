@@ -154,6 +154,9 @@ describe("the review screen fits an 80x24 terminal with a box open", () => {
     const screen = renderDetail({ drafts });
     await press(screen, "j", "D");
     expectFits(screen.lastFrame()!);
+    await press(screen, "e");
+    await vi.waitFor(() => expect(screen.lastFrame()).toContain("Edit draft:"));
+    expectFits(screen.lastFrame()!);
   });
 });
 
