@@ -5,7 +5,9 @@ import {
   CreatePullRequestCommand,
   DeleteBranchCommand,
   EvaluatePullRequestApprovalRulesCommand,
+  GetBlobCommand,
   GetBranchCommand,
+  GetDifferencesCommand,
   GetFileCommand,
   GetFolderCommand,
   GetMergeConflictsCommand,
@@ -21,7 +23,9 @@ import {
   PostCommentForPullRequestCommand,
   type PullRequest as SdkPullRequest,
   UpdatePullRequestApprovalStateCommand,
+  UpdatePullRequestDescriptionCommand,
   UpdatePullRequestStatusCommand,
+  UpdatePullRequestTitleCommand,
 } from "@aws-sdk/client-codecommit";
 import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts";
 import { limiter, mapLimit } from "./mapLimit.js";
@@ -39,6 +43,8 @@ export interface PullRequest {
   readonly destinationBranch: string;
   readonly sourceCommit: string;
   readonly destinationCommit: string;
+  /** Where the source branched from the destination; CodeCommit may leave it out. */
+  readonly mergeBase?: string;
   readonly isMerged: boolean;
   readonly revisionId: string;
   readonly creationDate: Date;
@@ -78,7 +84,7 @@ export interface FolderEntry {
   readonly type: EntryType;
 }
 
-export interface FileChange {
+export interface FileWrite {
   readonly path: string;
   readonly content: string;
 }
@@ -88,7 +94,20 @@ export interface NewCommit {
   readonly branch: string;
   readonly parent: string;
   readonly message: string;
-  readonly files: readonly FileChange[];
+  readonly files: readonly FileWrite[];
+}
+
+interface ChangedBlob {
+  readonly id: string;
+  /** The git file mode, "100644" for a plain file. */
+  readonly mode: string;
+}
+
+/** One changed file, like git diff-tree: `before` is absent for an add, `after` for a delete. */
+export interface FileChange {
+  readonly path: string;
+  readonly before?: ChangedBlob;
+  readonly after?: ChangedBlob;
 }
 
 export interface CodeCommitApi {
@@ -122,6 +141,8 @@ export interface CodeCommitApi {
   /** Refuses when the source branch has moved past `pr.sourceCommit`. */
   merge(pr: PullRequest, strategy: MergeStrategy): Promise<PullRequest>;
   close(pr: PullRequest): Promise<PullRequest>;
+  updateTitle(pr: PullRequest, title: string): Promise<PullRequest>;
+  updateDescription(pr: PullRequest, description: string): Promise<PullRequest>;
   /** One level of a folder at `ref` ("" is the root), or undefined when there is no such folder. */
   getFolder(repository: string, ref: string, path: string): Promise<FolderEntry[] | undefined>;
   /** A file's bytes at `ref`, or undefined when there is no such file. */
@@ -129,6 +150,9 @@ export interface CodeCommitApi {
   createBranch(repository: string, branch: string, commitId: string): Promise<void>;
   /** Refuses (ParentCommitIdOutdatedException) when the branch has moved past `parent`. */
   createCommit(input: NewCommit): Promise<string>;
+  /** Every file that differs between two commits (GetDifferences, without rename detection). */
+  differences(repository: string, before: string, after: string): Promise<FileChange[]>;
+  blob(repository: string, id: string): Promise<Uint8Array>;
 }
 
 type SdkEntry = { absolutePath?: string | undefined; relativePath?: string | undefined };
@@ -181,6 +205,7 @@ export function toPullRequest(pr: SdkPullRequest | undefined): PullRequest {
     destinationBranch: branchName(target.destinationReference),
     sourceCommit: target.sourceCommit ?? "",
     destinationCommit: target.destinationCommit ?? "",
+    ...(target.mergeBase ? { mergeBase: target.mergeBase } : {}),
     isMerged: target.mergeMetadata?.isMerged ?? false,
     revisionId: pr.revisionId ?? "",
     creationDate: pr.creationDate ?? new Date(0),
@@ -432,6 +457,20 @@ export function createCodeCommitApi(options: {
       return toPullRequest(out.pullRequest);
     },
 
+    async updateTitle(pr, title) {
+      const out = await client.send(
+        new UpdatePullRequestTitleCommand({ pullRequestId: pr.id, title }),
+      );
+      return toPullRequest(out.pullRequest);
+    },
+
+    async updateDescription(pr, description) {
+      const out = await client.send(
+        new UpdatePullRequestDescriptionCommand({ pullRequestId: pr.id, description }),
+      );
+      return toPullRequest(out.pullRequest);
+    },
+
     async getFolder(repository, ref, path) {
       const out = await unlessMissing(
         // CodeCommit answers InvalidPathException for a file's path (realcheck).
@@ -485,6 +524,38 @@ export function createCodeCommitApi(options: {
       );
       if (!out.commitId) throw new Error("CodeCommit returned no commit id");
       return out.commitId;
+    },
+
+    async differences(repository, before, after) {
+      const changes: FileChange[] = [];
+      let nextToken: string | undefined;
+      do {
+        const out = await client.send(
+          new GetDifferencesCommand({
+            repositoryName: repository,
+            beforeCommitSpecifier: before,
+            afterCommitSpecifier: after,
+            ...(nextToken ? { NextToken: nextToken } : {}),
+          }),
+        );
+        for (const d of out.differences ?? []) {
+          const side = (b: typeof d.beforeBlob) =>
+            b?.blobId ? { id: b.blobId, mode: b.mode ?? "100644" } : undefined;
+          const [from, to] = [side(d.beforeBlob), side(d.afterBlob)];
+          changes.push({
+            path: d.afterBlob?.path ?? d.beforeBlob?.path ?? "",
+            ...(from ? { before: from } : {}),
+            ...(to ? { after: to } : {}),
+          });
+        }
+        nextToken = out.NextToken;
+      } while (nextToken);
+      return changes;
+    },
+
+    async blob(repository, id) {
+      const out = await client.send(new GetBlobCommand({ repositoryName: repository, blobId: id }));
+      return out.content ?? new Uint8Array();
     },
   };
 }

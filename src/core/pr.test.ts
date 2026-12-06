@@ -13,9 +13,12 @@ import {
   checkoutPullRequest,
   consoleUrl,
   createPullRequest,
+  type EditOptions,
+  editPullRequest,
   listPullRequests,
   type PrDeps,
   pullRequestStatus,
+  reopenPullRequest,
   resolvePullRequest,
 } from "./pr.js";
 
@@ -637,6 +640,221 @@ describe("checkoutPullRequest", () => {
     await expect(checkoutPullRequest("9", deps({ ctx: OUTSIDE }).d)).rejects.toHaveProperty(
       "message",
       "pr checkout works inside a clone of the repository",
+    );
+  });
+});
+
+const closedPr = (over: Parameters<typeof pullRequest>[0] = {}) =>
+  pullRequest({ id: "6", status: "CLOSED", title: "Fix it", description: "Why.", ...over });
+
+describe("reopenPullRequest", () => {
+  it("opens a new PR from the closed one's branches, title and description", async () => {
+    const api = fakeApi([closedPr()]);
+    const r = await reopenPullRequest("6", deps({ api, ctx: OUTSIDE }).d);
+    expect(r).toMatchObject({ kind: "reopened", pr: { id: "42" } });
+    expect(api.created).toEqual([
+      {
+        repository: "demo",
+        title: "Fix it",
+        description: "Why.\n\nReopened from #6.",
+        sourceBranch: "topic",
+        destinationBranch: "main",
+        clientRequestToken: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      },
+    ]);
+  });
+
+  it("notes the old PR alone when it had no description", async () => {
+    const api = fakeApi([closedPr({ description: "" })]);
+    await reopenPullRequest("6", deps({ api }).d);
+    expect(api.created[0]?.description).toBe("Reopened from #6.");
+  });
+
+  it("keeps a description too long for the note as it was", async () => {
+    const description = "x".repeat(10_235);
+    const api = fakeApi([closedPr({ description })]);
+    await reopenPullRequest("6", deps({ api }).d);
+    expect(api.created[0]?.description).toBe(description);
+  });
+
+  it("answers the open PR from the same branches instead of opening another", async () => {
+    const open = pullRequest({ id: "7" });
+    const api = fakeApi([closedPr(), open]);
+    const r = await reopenPullRequest("6", deps({ api }).d);
+    expect(r).toMatchObject({ kind: "exists", pr: { id: "7" } });
+    expect(api.created).toEqual([]);
+  });
+
+  it("opens one when the open PR from the branch goes into another branch", async () => {
+    const api = fakeApi([closedPr(), pullRequest({ id: "7", destinationBranch: "release" })]);
+    expect((await reopenPullRequest("6", deps({ api }).d)).kind).toBe("reopened");
+  });
+
+  it.each([
+    [{ status: "OPEN" as const }, "#6 is already open."],
+    [{ isMerged: true }, "#6 is merged, and a merged pull request cannot be reopened."],
+  ])("refuses %j without opening a PR", async (over, message) => {
+    const api = fakeApi([closedPr(over)]);
+    const err = await reopenPullRequest("6", deps({ api }).d).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UserError);
+    expect(err).toHaveProperty("message", message);
+    expect(api.created).toEqual([]);
+  });
+
+  it.each([
+    [{ sourceBranch: "missing" }, "source branch missing"],
+    [{ destinationBranch: "missing" }, "destination branch missing"],
+  ])("refuses when a branch is gone: %j", async (over, what) => {
+    const api = fakeApi([closedPr(over)]);
+    await expect(reopenPullRequest("6", deps({ api }).d)).rejects.toThrow(
+      `#6's ${what} no longer exists in demo. Push it again, then retry.`,
+    );
+    expect(api.created).toEqual([]);
+  });
+
+  it("refuses a PR from another repository", async () => {
+    const api = fakeApi([closedPr({ repository: "other" })]);
+    await expect(reopenPullRequest("6", deps({ api }).d)).rejects.toThrow(
+      "#6 belongs to other, not demo. Pass --repo other.",
+    );
+  });
+});
+
+describe("editPullRequest", () => {
+  const pr = pullRequest({ id: "6", title: "Old title", description: "Old body" });
+  const edit = (opts: EditOptions, over: Parameters<typeof deps>[0] = {}) => {
+    const api = over.api ?? fakeApi([pr]);
+    const made = deps({ ...over, api });
+    return {
+      api: api as ReturnType<typeof fakeApi>,
+      run: editPullRequest("6", opts, made.d),
+      ...made,
+    };
+  };
+
+  it("updates only the title when only --title is given", async () => {
+    const { api, run } = edit({ title: "New title" });
+    const result = await run;
+    expect(api.writes).toEqual(["title 6 New title"]);
+    expect(result.changed).toEqual(["title"]);
+    expect(result.pr.title).toBe("New title");
+  });
+
+  it("updates only the description from --body or --body-file", async () => {
+    const a = edit({ body: "New body" });
+    expect((await a.run).changed).toEqual(["description"]);
+    expect(a.api.writes).toEqual(["description 6 New body"]);
+    const b = edit({ bodyFile: "-" }, { stdin: "Piped.\n" });
+    await b.run;
+    expect(b.api.writes).toEqual(["description 6 Piped."]);
+  });
+
+  it("returns the PR as the last update left it", async () => {
+    const { run } = edit({ title: "T", body: "B" });
+    const result = await run;
+    expect(result.changed).toEqual(["title", "description"]);
+    expect(result.pr).toMatchObject({ title: "T", description: "B" });
+  });
+
+  it("opens the editor on the current title and body when no flag is given", async () => {
+    const { api, run, edits } = edit(
+      {},
+      { interactive: true, edited: "Old title\n\nFixed body\n" },
+    );
+    expect((await run).changed).toEqual(["description"]);
+    expect(edits).toEqual(["Old title\n\nOld body\n"]);
+    expect(api.writes).toEqual(["description 6 Fixed body"]);
+  });
+
+  it("writes nothing when nothing changed", async () => {
+    const { api, run } = edit({ title: "Old title", body: "Old body" });
+    expect((await run).changed).toEqual([]);
+    expect(api.writes).toEqual([]);
+  });
+
+  it("does not count CRLF or surrounding blank lines as a change", async () => {
+    const crlf = pullRequest({ id: "6", title: "Old title", description: "\nLine 1\r\nLine 2\n" });
+    const api = fakeApi([crlf]);
+    const saved = edit({}, { api, interactive: true });
+    expect((await saved.run).changed).toEqual([]);
+    const titled = edit({ title: "New" }, { api });
+    await titled.run;
+    expect(api.writes).toEqual(["title 6 New"]);
+  });
+
+  it("trims --title and --body as the editor and --body-file do", async () => {
+    const { api, run } = edit({ title: " Old title ", body: "New body\n" });
+    expect((await run).changed).toEqual(["description"]);
+    expect(api.writes).toEqual(["description 6 New body"]);
+  });
+
+  it("clears the description when the body is empty", async () => {
+    const { api, run } = edit({ body: "" });
+    await run;
+    expect(api.writes).toEqual(["description 6 "]);
+  });
+
+  it.each([
+    [{}, "Not a terminal: pass --title, --body or --body-file"],
+    [{ body: "a", bodyFile: "f" }, "--body and --body-file cannot be used together"],
+    [{ title: " " }, "--title cannot be empty"],
+  ] as [EditOptions, string][])("refuses %j as a usage error", async (opts, message) => {
+    const { api, run } = edit(opts);
+    await expect(run).rejects.toBeInstanceOf(UsageError);
+    await expect(edit(opts).run).rejects.toThrow(message);
+    expect(api.writes).toEqual([]);
+  });
+
+  it("gives up when the editor leaves the title empty", async () => {
+    const { api, run } = edit({}, { interactive: true, edited: "\n\nbody\n" });
+    await expect(run).rejects.toThrow("Aborted: the title is empty.");
+    expect(api.writes).toEqual([]);
+  });
+
+  it("refuses a title or body CodeCommit would reject, before any write", async () => {
+    const long = edit({ title: "x".repeat(151), body: "ok" });
+    await expect(long.run).rejects.toThrow("CodeCommit takes up to 150");
+    expect(long.api.writes).toEqual([]);
+    const big = edit({ title: "ok", body: "x".repeat(10_241) });
+    await expect(big.run).rejects.toThrow("CodeCommit takes up to 10240");
+    expect(big.api.writes).toEqual([]);
+  });
+
+  it("refuses a closed PR without calling AWS", async () => {
+    const api = fakeApi([pullRequest({ id: "6", status: "CLOSED", isMerged: true })]);
+    const { run } = edit({ title: "x" }, { api });
+    await expect(run).rejects.toThrow("#6 is already merged.");
+    expect(api.writes).toEqual([]);
+  });
+
+  it("says the title was saved when the description then fails", async () => {
+    const api = fakeApi([pr], {
+      updateDescription: async () => {
+        throw new Error("boom");
+      },
+    });
+    const { run, notes } = edit({ title: "T", body: "B" }, { api });
+    await expect(run).rejects.toThrow("boom");
+    expect(notes).toEqual(["Updated the title of #6; the description was not updated."]);
+  });
+
+  it("adds no note when only the description was tried", async () => {
+    const api = fakeApi([pr], {
+      updateDescription: async () => {
+        throw new Error("boom");
+      },
+    });
+    const { run, notes } = edit({ body: "B" }, { api });
+    await expect(run).rejects.toThrow("boom");
+    expect(notes).toEqual([]);
+  });
+
+  it("reads --body-file and says when it is missing", async () => {
+    const ok = edit({ bodyFile: "b.md" }, { files: { "b.md": "From file\n" } });
+    await ok.run;
+    expect(ok.api.writes).toEqual(["description 6 From file"]);
+    await expect(edit({ bodyFile: "nope.md" }).run).rejects.toThrow(
+      "--body-file: nope.md does not exist",
     );
   });
 });

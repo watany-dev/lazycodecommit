@@ -4,6 +4,7 @@ import type {
   NewPullRequest,
   PullRequest,
 } from "../aws/codecommit.js";
+import type { CommentThread, ReviewApi } from "../aws/review.js";
 import type { Commit, Git } from "../git/git.js";
 import type { LocalState } from "../state/local.js";
 
@@ -23,6 +24,7 @@ export function fakeGit(overrides: Partial<Git> = {}): Git {
     clone: async () => {},
     mergeBase: async () => "base0",
     diffTree: async () => [],
+    diff: async () => "",
     blob: async () => Buffer.from(""),
     firstParentLog: async () => [],
     remoteBranches: async () => [],
@@ -123,6 +125,14 @@ export function fakeApi(prs: PullRequest[] = [], overrides: Partial<CodeCommitAp
       writes.push(`merge ${pr.id} ${strategy}`);
       return closed(pr, true);
     },
+    updateTitle: async (pr, title) => {
+      writes.push(`title ${pr.id} ${title}`);
+      return pullRequest({ ...pr, title });
+    },
+    updateDescription: async (pr, description) => {
+      writes.push(`description ${pr.id} ${description}`);
+      return pullRequest({ ...pr, description });
+    },
     getFolder: async () => undefined,
     getFile: async () => undefined,
     createBranch: async (repo, branch, commitId) =>
@@ -131,6 +141,8 @@ export function fakeApi(prs: PullRequest[] = [], overrides: Partial<CodeCommitAp
       writes.push(`commit ${input.branch} ${input.message}`);
       return "n3wc0mm1t";
     },
+    differences: async () => [],
+    blob: async () => new Uint8Array(),
     close: async (pr) => {
       writes.push(`close ${pr.id}`);
       return closed(pr, false);
@@ -147,7 +159,6 @@ export interface FakeState extends LocalState {
   readonly draftLists: Map<string, unknown>;
 }
 
-/** LocalState in memory. */
 export function fakeState(): FakeState {
   const identities = new Map<string, string>();
   const seenAt = new Map<string, Date>();
@@ -181,4 +192,50 @@ export function fakeState(): FakeState {
       set: async (k, v) => void sections.set(k, JSON.parse(JSON.stringify(v))),
     },
   };
+}
+
+export interface FakeReviewApi extends ReviewApi {
+  /** Every write, in order: "comment 6 LGTM", "reply k1 Thanks", "edit k1 Fixed", "delete k1"... */
+  readonly writes: string[];
+}
+
+/**
+ * The review screen's calls for the CLI's comment and draft commands: `threads`
+ * are every PR's comments, `blobs` the file contents by blob id. Calls the
+ * commands never make are left out.
+ */
+export function fakeReviewApi(
+  threads: CommentThread[] = [],
+  overrides: Partial<ReviewApi> = {},
+  blobs: Record<string, string> = {},
+): FakeReviewApi {
+  const writes: string[] = [];
+  let next = 0;
+  const posted = () => ({ commentId: `n${++next}` });
+  const api: Partial<FakeReviewApi> = {
+    writes,
+    getComments: async () => threads,
+    postComment: async (p) => {
+      const at = p.location
+        ? ` ${p.location.filePath}:${p.location.filePosition}:${p.location.relativeFileVersion}`
+        : "";
+      writes.push(`comment ${p.pullRequestId}${at} ${p.content}`);
+      return posted();
+    },
+    postCommentReply: async (p) => {
+      writes.push(`reply ${p.inReplyTo} ${p.content}`);
+      return posted();
+    },
+    updateComment: async (p) => {
+      writes.push(`edit ${p.commentId} ${p.content}`);
+      return { commentId: p.commentId };
+    },
+    deleteComment: async (p) => {
+      writes.push(`delete ${p.commentId}`);
+      return { commentId: p.commentId };
+    },
+    getBlobContent: async (_repo, blobId) => new TextEncoder().encode(blobs[blobId] ?? ""),
+    ...overrides,
+  };
+  return api as FakeReviewApi;
 }

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { CodeCommitApi, FileChange } from "../aws/codecommit.js";
+import type { CodeCommitApi, FileWrite } from "../aws/codecommit.js";
 import type { Config } from "../state/config.js";
 import { UserError } from "./errors.js";
 
@@ -235,7 +235,7 @@ async function branchTip(deps: IssueDeps, branch: string, notFound?: UserError):
 /** No files: nothing to write, and `result` is returned without a commit. */
 interface Change<T> {
   readonly message: string;
-  readonly files: readonly FileChange[];
+  readonly files: readonly FileWrite[];
   readonly result: T;
 }
 

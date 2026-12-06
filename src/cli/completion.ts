@@ -42,14 +42,25 @@ function nouns(commands: Record<string, Options>): string[] {
   return [...new Set(Object.keys(commands).map((c) => c.split(" ")[0] as string))];
 }
 
-/** Each noun that takes a verb (pr, issue), with its verbs. */
+/** Each noun that takes a verb and is no command on its own (pr, issue), with its verbs. */
 function groups(commands: Record<string, Options>): [string, string[]][] {
   const byNoun = new Map<string, string[]>();
   for (const c of Object.keys(commands)) {
     const [noun = "", verb] = c.split(" ");
-    if (verb) byNoun.set(noun, [...(byNoun.get(noun) ?? []), verb]);
+    if (verb && !(noun in commands)) byNoun.set(noun, [...(byNoun.get(noun) ?? []), verb]);
   }
   return [...byNoun];
+}
+
+function verbs(commands: Record<string, Options>, noun: string): string[] {
+  return Object.keys(commands)
+    .filter((c) => c.startsWith(`${noun} `))
+    .map((c) => c.slice(noun.length + 1));
+}
+
+/** Nouns that are a command on their own and also take verbs (branch, branch delete). */
+function verbNouns(commands: Record<string, Options>): string[] {
+  return nouns(commands).filter((n) => n in commands && verbs(commands, n).length > 0);
 }
 
 /** Words never contain a quote: they are our own command and flag names. */
@@ -90,15 +101,25 @@ function bash(commands: Record<string, Options>): string {
     flags="${words(bareFlags(commands).flatMap(spellings))}"
 ${groups(commands)
   .map(
-    ([noun, verbs]) => `  elif [[ $cmd == ${noun} ]]; then
+    ([noun, list]) => `  elif [[ $cmd == ${noun} ]]; then
     if [[ $COMP_CWORD -eq 2 ]]; then
-      COMPREPLY=($(compgen -W "${words(verbs)}" -- "$cur"))
+      COMPREPLY=($(compgen -W "${words(list)}" -- "$cur"))
       return
     fi
-    cmd="${noun} \${COMP_WORDS[2]}"`,
+    cmd="${noun} \${COMP_WORDS[2]}"
+`,
   )
-  .join("\n")}
-  fi
+  .join("")}${verbNouns(commands)
+  .map(
+    (noun) => `  elif [[ $cmd == ${noun} ]]; then
+    if [[ $COMP_CWORD -eq 2 && $cur != -* ]]; then
+      COMPREPLY=($(compgen -W "${words(verbs(commands, noun))}" -- "$cur"))
+      return
+    fi
+    case "\${COMP_WORDS[2]}" in ${verbs(commands, noun).join("|")}) cmd="${noun} \${COMP_WORDS[2]}" ;; esac
+`,
+  )
+  .join("")}  fi
   case "$prev" in
 ${valueCases.join("\n")}
   esac
@@ -135,18 +156,30 @@ function fish(commands: Record<string, Options>): string {
     "complete -c lazycc -f",
     c("__fish_use_subcommand", `-a '${words(nouns(commands))}'`),
     ...bareFlags(commands).map((f) => c("__fish_use_subcommand", fishFlag(f))),
-    ...groups(commands).map(([noun, verbs]) =>
+    ...groups(commands).map(([noun, list]) =>
       c(
-        `__fish_seen_subcommand_from ${noun}; and not __fish_seen_subcommand_from ${words(verbs)}`,
-        `-a '${words(verbs)}'`,
+        `__fish_seen_subcommand_from ${noun}; and not __fish_seen_subcommand_from ${words(list)}`,
+        `-a '${words(list)}'`,
       ),
     ),
   ];
+  for (const noun of verbNouns(commands)) {
+    const list = words(verbs(commands, noun));
+    lines.push(
+      c(
+        `__fish_seen_subcommand_from ${noun}; and not __fish_seen_subcommand_from ${list}`,
+        `-a '${list}'`,
+      ),
+    );
+  }
   for (const [command, options] of Object.entries(commands)) {
-    const [noun, verb] = command.split(" ");
+    const [noun = "", verb] = command.split(" ");
+    const own = verbs(commands, noun);
     const condition = verb
       ? `__fish_seen_subcommand_from ${noun}; and __fish_seen_subcommand_from ${verb}`
-      : `__fish_seen_subcommand_from ${noun}`;
+      : own.length > 0
+        ? `__fish_seen_subcommand_from ${noun}; and not __fish_seen_subcommand_from ${words(own)}`
+        : `__fish_seen_subcommand_from ${noun}`;
     const positional = POSITIONAL_VALUES[command];
     if (positional) lines.push(c(condition, `-a '${words(positional)}'`));
     for (const f of flags(options)) lines.push(c(condition, fishFlag(f)));
