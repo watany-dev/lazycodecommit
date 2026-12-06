@@ -128,7 +128,7 @@ describe("the review screen fits an 80x24 terminal with a box open", () => {
   });
 
   // #159
-  it.fails("with many drafts in the draft list", async () => {
+  it("with many drafts in the draft list", async () => {
     const list = Array.from({ length: 30 }, (_, i) => ({
       id: `d${i}`,
       token: "t",

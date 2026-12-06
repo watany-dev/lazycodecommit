@@ -1029,6 +1029,7 @@ export function PullRequestDetail({
       {showDrafts && drafts && (
         <DraftList
           drafts={drafts.list}
+          rows={BOX_ROWS}
           submit={drafts.state}
           onSubmit={drafts.submit}
           onEdit={drafts.edit}
