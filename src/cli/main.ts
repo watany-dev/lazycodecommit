@@ -15,6 +15,7 @@ import {
   resolveAccountContext,
   resolveContext,
 } from "../core/context.js";
+import { pullRequestDiff } from "../core/diff.js";
 import { UsageError, UserError } from "../core/errors.js";
 import { type HomeActions, homeActions } from "../core/home.js";
 import {
@@ -35,6 +36,7 @@ import {
   concurrency,
   consoleUrl,
   createPullRequest,
+  editPullRequest,
   listPullRequests,
   mergePullRequest,
   type PrDeps,
@@ -100,6 +102,7 @@ Usage:
   lazycc pr create [-B base] [-H head] [-t title] [-b body | -F file] [--fill] [--push | --no-push] [--dry-run]
   lazycc pr list [--state open|closed] [-L limit]   the newest N created, most recently active first
   lazycc pr view [<id>]
+  lazycc pr diff [<id>]   the changes as a unified diff, from the merge base
   lazycc pr status
   lazycc pr checkout <id>
   lazycc pr comment [<id>] [-b body | -F file]
@@ -107,6 +110,7 @@ Usage:
   lazycc pr merge [<id>] [--ff | --squash | --three-way]
   lazycc pr close [<id>]
   lazycc pr reopen <id>   a new PR from a closed one's branches: CodeCommit cannot reopen
+  lazycc pr edit [<id>] [-t title] [-b body | -F file]
   lazycc branch
   lazycc browse [<repo>] [--ref branch|commit] [--path path]
   lazycc clone <repo> [<dir>] [--protocol https|ssh|grc] [-- <git clone flags>]
@@ -162,6 +166,7 @@ const COMMANDS: Record<string, { options: Options; positionals: number }> = {
     options: { state: { type: "string", short: "s" }, limit: { type: "string", short: "L" } },
   },
   "pr view": { positionals: 1, options: {} },
+  "pr diff": { positionals: 1, options: {} },
   "pr status": { positionals: 0, options: {} },
   "pr checkout": { positionals: 1, options: {} },
   "pr comment": {
@@ -182,6 +187,14 @@ const COMMANDS: Record<string, { options: Options; positionals: number }> = {
   },
   "pr close": { positionals: 1, options: {} },
   "pr reopen": { positionals: 1, options: {} },
+  "pr edit": {
+    positionals: 1,
+    options: {
+      title: { type: "string", short: "t" },
+      body: { type: "string", short: "b" },
+      "body-file": { type: "string", short: "F" },
+    },
+  },
   branch: { positionals: 0, options: {} },
   status: { positionals: 0, options: {} },
   browse: {
@@ -615,6 +628,28 @@ async function runCommand(
           `Opened #${pr.id} ${printable(pr.title)} from the branches of #${from} (CodeCommit cannot reopen a closed pull request)`,
           pr,
         );
+      return 0;
+    }
+    case "pr edit": {
+      const { pr, changed } = await editPullRequest(
+        positionals[0],
+        {
+          ...optional("title", str(values, "title")),
+          ...optional("body", str(values, "body")),
+          ...optional("bodyFile", str(values, "body-file")),
+        },
+        prDeps,
+      );
+      if (json) print(prJson(pr, region));
+      else if (changed.length === 0) io.err(`No changes to #${pr.id} ${printable(pr.title)}`);
+      else done(`Updated the ${changed.join(" and ")} of #${pr.id} ${printable(pr.title)}`, pr);
+      return 0;
+    }
+    case "pr diff": {
+      const pr = await resolvePullRequest(positionals[0], prDeps);
+      const diff = await pullRequestDiff(pr, { api, ...(ctx.clone ? { git } : {}) });
+      if (json) print({ pullRequest: prJson(pr, region), diff });
+      else if (diff) io.out(diff.replace(/\n$/, ""));
       return 0;
     }
     case "pr view": {

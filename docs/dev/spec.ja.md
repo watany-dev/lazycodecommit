@@ -57,6 +57,7 @@ git が知らないことだけを扱い、git でできることは git に任�
 | lazycc pr create | 現在のブランチから PR を作る | --repo と --head の指定で可 |
 | lazycc pr list | PR 一覧を出す。--state open\|closed(既定 open)、-L, --limit(既定 30)。-L N は作成が新しい N 件を、最終更新の新しい順に並べて出す(gh pr list と同じく作成順で絞る) | 可 |
 | lazycc pr view [id] | PR を開く。ID 省略時は現在のブランチの PR | ID 指定で可 |
+| lazycc pr diff [id] | PR の変更を unified diff で出す。範囲はレビュー画面と同じくマージベースからソースコミットまで。clone 内でコミットが手元にあれば git diff の出力をそのまま、なければ GetDifferences と GetBlob から git と同じ形式で組み立てる。端末でも TUI を開かない。--json は PR と diff 全文を出す | ID 指定で可 |
 | lazycc pr status | 現在のブランチの PR の承認とコンフリクトの状況を出す。PR がなければその旨を出して終了コード 0 | 不可 |
 | lazycc pr checkout <id> | PR のソースブランチを fetch して切り替える | 不可 |
 | lazycc pr comment [id] | PR にコメントする。本文は -b、-F、端末ではエディタ。閉じた PR にもコメントできる | ID 指定で可 |
@@ -64,6 +65,7 @@ git が知らないことだけを扱い、git でできることは git に任�
 | lazycc pr merge [id] | マージする。方式は --ff、--squash、--three-way のどれか1つで指定する。省略したときは設定の pr.mergeOption を使い、それもなければエラーにする。読んだ後にソースブランチが進んでいたら拒否する | ID 指定で可 |
 | lazycc pr close [id] | マージせずに閉じる | ID 指定で可 |
 | lazycc pr reopen <id> | 閉じた PR のブランチ、タイトル、説明で新しい PR を作る(PR の再オープンの節) | 可 |
+| lazycc pr edit [id] | タイトルと説明を変える。-t でタイトル、-b か -F で説明を指定し、指定しなかった方はそのまま。どれもなければ端末ではエディタで両方を開く(1行目がタイトル、空行の後が説明)。変わった項目だけ UpdatePullRequestTitle、UpdatePullRequestDescription を呼ぶ。何も変わらなければ API を呼ばずにその旨を出して終了コード 0。空の説明は説明を消す | ID 指定で可 |
 | lazycc branch | ブランチ×PR 対応表を開く | 可 |
 | lazycc browse [repo] | clone なしでコードを読む | 可 |
 | lazycc clone <repo> | リポジトリ名から URL を解決して git clone する | 可 |
@@ -84,7 +86,8 @@ git が知らないことだけを扱い、git でできることは git に任�
 - lazycc <コマンド> --help はそのコマンドの使い方と共通フラグを出す。
 - 終了コードは 0 が成功、1 が実行時エラー、2 が引数の誤り。
 - 読み手が途中でパイプを閉じたとき(lazycc pr list | head -1 など)は、何も出さずに終了コード 0 で終わる。
-- pr comment、approve、merge、close の ID 省略時は、pr view と同じく現在のブランチの PR を対象にする。approve、merge、close はマージ済みや閉じた PR には API を呼ばずに終了コード 1 で断る。
+- pr comment、approve、merge、close、edit の ID 省略時は、pr view と同じく現在のブランチの PR を対象にする。approve、merge、close、edit はマージ済みや閉じた PR には API を呼ばずに終了コード 1 で断る。
+- pr edit は、空のタイトル(-t "" は引数の誤り、エディタでは中止)と、pr create と同じ上限(タイトル 150 文字、説明 10240 文字)を超えるものを API を呼ぶ前に断る。非 TTY で -t、-b、-F のどれもなければ引数の誤り(終了コード 2)。変わったかどうかは、前後の空白を除き改行を LF にそろえた上で比べる(CRLF で書かれた説明をエディタで開いて閉じただけで更新しないため)。タイトルの更新が通って説明の更新が失敗したときは、タイトルだけ変わったことを標準エラーに出してから失敗を返す。
 
 ### リポジトリの推定
 
@@ -343,7 +346,7 @@ PR のソースコミットに対する CodeBuild と CodePipeline の結果を�
 |---|---|
 | j / k、↓ / ↑ | カーソルを動かす |
 | < / >、Home / End | 先頭、末尾に移動する |
-| Esc | 1つ戻る。トップレベルでは何もしない |
+| Esc | 1つ戻る。トップレベルでは何もしない(ホームで1つに絞っているときを除く) |
 | q、Ctrl+c | どの画面からでも終了する(テキスト入力中の q は文字として入る) |
 | ? | その画面のキー一覧をメニューで出す。/ で絞り込み、Enter で選んだキーを押す |
 
@@ -363,6 +366,7 @@ PR のソースコミットに対する CodeBuild と CodePipeline の結果を�
 |---|---|
 | ] / [、Tab | 承認待ちと自分の PR を切り替える |
 | Enter | レビュー画面を開く |
+| Esc | リポジトリ選択の Enter で1つに絞っているとき、監視対象(なければ起動時の対象)に戻す。絞っている間はヘッダーに「<repo> only  Esc back to …」と出す |
 
 ブランチ表のキーは「ブランチ×PR 対応表」の操作を参照。
 
@@ -378,7 +382,7 @@ PR のソースコミットに対する CodeBuild と CodePipeline の結果を�
 ### リポジトリ選択
 | キー | 動作 |
 |---|---|
-| Enter | そのリポジトリに切り替える |
+| Enter | そのリポジトリに切り替える(ホームではそのリポジトリだけを出し、ホームの Esc で戻す) |
 | w | 監視対象に追加、または解除する |
 | p | そのリポジトリの PR 一覧画面を開く |
 
@@ -507,8 +511,10 @@ TypeScript と Ink を継続し、CLI と TUI が同じコア層を共有する�
 |---|---|
 | ホーム、PR 一覧 | ListRepositories、ListPullRequests、GetPullRequest、GetPullRequestApprovalStates、EvaluatePullRequestApprovalRules、GetMergeConflicts |
 | PR 作成 | GetRepository、ListPullRequests、GetPullRequest、GetBranch(clone 外のみ)、CreatePullRequest、GitPush |
+| PR 編集(pr edit) | GetPullRequest、ListPullRequests(ID 省略時)、UpdatePullRequestTitle、UpdatePullRequestDescription |
 | ブランチ表 | ListBranches、GetBranch、GetRepository、ListPullRequests、GetPullRequest、EvaluatePullRequestApprovalRules、DeleteBranch(削除時のみ) |
 | ブラウズ | GetFolder、GetFile、ListBranches、GetRepository(--ref 省略時) |
+| pr diff | GetPullRequest、ListPullRequests(ID 省略時)。clone 外かコミットが手元にないときは GetDifferences、GetBlob |
 | レビュー(閲覧)、pr view、pr status | GetPullRequest、ListPullRequests(ID 省略時)、GetPullRequestApprovalStates、EvaluatePullRequestApprovalRules、GetMergeConflicts、GetCommit、GetDifferences、GetBlob、GetCommentsForPullRequest、GetCommentReactions、DescribePullRequestEvents |
 | レビュー(書き込み) | PostCommentForPullRequest、PostCommentReply、UpdateComment、DeleteCommentContent、PutCommentReaction、UpdatePullRequestApprovalState、UpdatePullRequestStatus、MergePullRequestByFastForward、MergePullRequestBySquash、MergePullRequestByThreeWay |
 | checkout | GetPullRequest、GitPull |

@@ -19,6 +19,7 @@ permission.
 | `lazycc`, `lazycc status` | `ListPullRequests`, `GetPullRequest`, `GetPullRequestApprovalStates`, `EvaluatePullRequestApprovalRules`, `GetMergeConflicts`; the repository picker adds `ListRepositories` |
 | `pr list` | `ListPullRequests`, `GetPullRequest` |
 | `pr view` and the review screen (reading) | `ListPullRequests` (without an id), `GetPullRequest`, `GetCommit`, `GetDifferences`, `GetBlob`, `GetCommentsForPullRequest`, `GetCommentReactions`, `DescribePullRequestEvents`, `GetPullRequestApprovalStates`, `EvaluatePullRequestApprovalRules`, `GetMergeConflicts`; inside a clone, `GitPull` to fetch the PR's branches |
+| `pr diff` | `GetPullRequest` (`ListPullRequests` without an id); `GetDifferences`, `GetBlob` outside a clone, or when the clone lacks the PR's commits |
 | `pr status` | `ListPullRequests`, `GetPullRequest`, `GetPullRequestApprovalStates`, `EvaluatePullRequestApprovalRules`, `GetMergeConflicts` |
 | `pr create` | `GetRepository` (without `--base`), `ListPullRequests`, `GetPullRequest`, `CreatePullRequest`; `GitPush` when it pushes; `GetBranch` outside a clone, or when the branch has no local copy |
 | `pr checkout` | `GetPullRequest`, `GitPull` |
@@ -27,6 +28,7 @@ permission.
 | `pr merge` | `GetPullRequest` (`ListPullRequests` without an id), one of `MergePullRequestByFastForward`, `MergePullRequestBySquash`, `MergePullRequestByThreeWay` |
 | `pr close` | `GetPullRequest` (`ListPullRequests` without an id), `UpdatePullRequestStatus` |
 | `pr reopen`, and `x` on a closed PR in the review screen | `GetPullRequest`, `ListPullRequests`, `GetBranch`, `CreatePullRequest` |
+| `pr edit` | `GetPullRequest` (`ListPullRequests` without an id), `UpdatePullRequestTitle`, `UpdatePullRequestDescription` |
 | `branch` | `GetRepository`, `ListBranches`, `GetBranch`, `ListPullRequests`, `GetPullRequest`, `EvaluatePullRequestApprovalRules`; `DeleteBranch` to delete; `R` runs `git fetch`, which needs `GitPull` |
 | `browse` | `GetFolder`, `GetFile`, `ListBranches` (the `b` ref picker), `GetRepository` (without `--ref`) |
 | `clone` | `GetRepository`, `GitPull` |
@@ -72,7 +74,7 @@ table, browse, checkout and clone.
 
 ## Example: daily use
 
-Add these to the read-only actions to create PRs, comment, review and merge.
+Add these to the read-only actions to create and edit PRs, comment, review and merge.
 Leave out what you do not want lazycc to do.
 
 ```json
@@ -88,6 +90,8 @@ Leave out what you do not want lazycc to do.
     "codecommit:PutCommentReaction",
     "codecommit:UpdatePullRequestApprovalState",
     "codecommit:UpdatePullRequestStatus",
+    "codecommit:UpdatePullRequestTitle",
+    "codecommit:UpdatePullRequestDescription",
     "codecommit:MergePullRequestByFastForward",
     "codecommit:MergePullRequestBySquash",
     "codecommit:MergePullRequestByThreeWay",

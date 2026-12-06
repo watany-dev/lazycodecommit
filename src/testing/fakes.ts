@@ -23,6 +23,7 @@ export function fakeGit(overrides: Partial<Git> = {}): Git {
     clone: async () => {},
     mergeBase: async () => "base0",
     diffTree: async () => [],
+    diff: async () => "",
     blob: async () => Buffer.from(""),
     firstParentLog: async () => [],
     remoteBranches: async () => [],
@@ -123,8 +124,18 @@ export function fakeApi(prs: PullRequest[] = [], overrides: Partial<CodeCommitAp
       writes.push(`merge ${pr.id} ${strategy}`);
       return closed(pr, true);
     },
+    updateTitle: async (pr, title) => {
+      writes.push(`title ${pr.id} ${title}`);
+      return pullRequest({ ...pr, title });
+    },
+    updateDescription: async (pr, description) => {
+      writes.push(`description ${pr.id} ${description}`);
+      return pullRequest({ ...pr, description });
+    },
     getFolder: async () => undefined,
     getFile: async () => undefined,
+    differences: async () => [],
+    blob: async () => new Uint8Array(),
     close: async (pr) => {
       writes.push(`close ${pr.id}`);
       return closed(pr, false);
