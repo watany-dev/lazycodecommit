@@ -55,4 +55,20 @@ describe("ConflictDisplay in a few rows", () => {
     expect(frame).not.toContain("f4.ts");
     expect(frame).toContain("and 36 more");
   });
+
+  it("keeps the file name of a path too long for the row", () => {
+    const frame =
+      render(
+        <ConflictDisplay
+          conflictSummary={{
+            mergeable: false,
+            conflictCount: 1,
+            conflictFiles: [`src/${"deep/".repeat(40)}name.ts`],
+          }}
+          strategy="squash"
+          onDismiss={vi.fn()}
+        />,
+      ).lastFrame() ?? "";
+    expect(frame).toContain("deep/name.ts");
+  });
 });

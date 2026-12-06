@@ -33,7 +33,8 @@ export function ConflictDisplay({
           </Text>
           <Text> </Text>
           {shown.map((file) => (
-            <Text key={file} wrap="truncate">
+            // Cut at the start: the file name is the part to keep.
+            <Text key={file} wrap="truncate-start">
               {" "}
               {printable(file)}
             </Text>
