@@ -601,7 +601,19 @@ export function startMockServer(gitRoot) {
       const tree = git(repo, ["merge-tree", "--write-tree", destTip, t.sourceCommit])
         .trim()
         .split("\n")[0];
-      const commit = git(repo, ["commit-tree", tree, "-p", destTip, "-m", pr.title]).trim();
+      // As the caller, like CreateCommit: the machine running the mock may have no git identity (CI).
+      const commit = git(repo, [
+        "-c",
+        `user.name=${c.caller.arn.split("/").pop()}`,
+        "-c",
+        "user.email=mock@example.com",
+        "commit-tree",
+        tree,
+        "-p",
+        destTip,
+        "-m",
+        pr.title,
+      ]).trim();
       git(repo, ["update-ref", dest, commit]);
       return finishMerge(pr, c.caller.arn);
     },
