@@ -99,6 +99,63 @@ describe("buildDisplayLines earlier revisions", () => {
   });
 });
 
+// #157: CodeCommit's filePosition is optional; a comment on the whole file has none.
+const fileLevel = (outdated = false): CommentThread => ({
+  location: { filePath: "src/a.ts", filePosition: 0, relativeFileVersion: "AFTER" },
+  ...(outdated ? { outdated } : {}),
+  comments: [{ commentId: "f1", content: "whole file", authorArn: "arn:aws:iam::1:user/alice" }],
+});
+
+describe("buildDisplayLines file-level comments", () => {
+  it("puts a thread without a line under its file's header, before the diff", () => {
+    const { differences, diffTexts, diffTextStatus } = makeDiff();
+    const lines = buildDisplayLines(
+      differences,
+      diffTexts,
+      diffTextStatus,
+      new Map(),
+      [fileLevel()],
+      new Map(),
+      NO_REACTIONS,
+    );
+    const header = lines.findIndex((l) => l.type === "header");
+    expect(lines[header + 2]).toMatchObject({
+      type: "inline-comment",
+      text: "💬 alice: whole file",
+    });
+    expect(lines.filter((l) => l.text.includes("whole file"))).toHaveLength(1);
+  });
+
+  it("shows it while the file's text is still loading", () => {
+    const { differences } = makeDiff();
+    const lines = buildDisplayLines(
+      differences,
+      new Map(),
+      new Map(),
+      new Map(),
+      [fileLevel()],
+      new Map(),
+      NO_REACTIONS,
+    );
+    expect(lines.map((l) => l.text)).toContain("💬 alice: whole file");
+  });
+
+  it("names only the file under Earlier revisions", () => {
+    const { differences, diffTexts, diffTextStatus } = makeDiff();
+    const lines = buildDisplayLines(
+      differences,
+      diffTexts,
+      diffTextStatus,
+      new Map(),
+      [fileLevel(true)],
+      new Map(),
+      NO_REACTIONS,
+    );
+    const at = lines.findIndex((l) => l.text === "Earlier revisions (1):");
+    expect(lines[at + 1]).toMatchObject({ type: "comment-header", text: "src/a.ts" });
+  });
+});
+
 describe("buildDisplayLines diff cache", () => {
   it("keeps each file's own filePath when two files share identical blob ids", () => {
     // Two files added in one PR with the same content have the same afterBlob id

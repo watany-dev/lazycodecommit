@@ -35,10 +35,13 @@ interface Setup {
   edit?: (text: string) => Promise<string>;
   files?: Record<string, string>;
   stdin?: string;
+  /** stdout is a terminal; defaults to `interactive`. */
+  outIsTerminal?: boolean;
 }
 
 async function cli(args: string[], setup: Setup = {}) {
   const out: string[] = [];
+  const written: Uint8Array[] = [];
   const err: string[] = [];
   const confirms: string[] = [];
   const apiOptions: object[] = [];
@@ -49,10 +52,12 @@ async function cli(args: string[], setup: Setup = {}) {
   const deps: Deps = {
     io: {
       out: (l) => out.push(l),
+      write: (bytes) => written.push(bytes),
       err: (l) => err.push(l),
       env: setup.env ?? {},
       cwd: "/work",
       interactive: setup.interactive ?? false,
+      outIsTerminal: setup.outIsTerminal ?? setup.interactive ?? false,
       confirm: async (question) => {
         confirms.push(question);
         return setup.confirm ?? true;
@@ -89,6 +94,7 @@ async function cli(args: string[], setup: Setup = {}) {
   return {
     code,
     out: out.join("\n"),
+    written: Buffer.concat(written),
     err: err.join("\n"),
     confirms,
     apiOptions,
@@ -476,19 +482,79 @@ describe("pr diff", () => {
       git: {
         diff: async (before, after) => {
           asked.push(`${before}..${after}`);
-          return "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n";
+          return Buffer.from("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n");
         },
       },
     });
     expect(r.code).toBe(0);
     expect(asked).toEqual(["mb..s3"]);
-    expect(r.out).toBe("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b");
+    expect(r.written.toString()).toBe(
+      "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n",
+    );
   });
 
-  it("builds the diff from the API outside a clone, with control characters made visible", async () => {
+  // #144: a patch for a CRLF file applies only with its CRs.
+  it("writes the diff exactly when stdout is not a terminal", async () => {
+    const blobs: Record<string, string> = { b1: "a\r\nb\r\n", b2: "a\r\nc\r\n" };
+    const api = fakeApi([pullRequest({ id: "3" })], {
+      differences: async () => [
+        {
+          path: "f.txt",
+          before: { id: "b1", mode: "100644" },
+          after: { id: "b2", mode: "100644" },
+        },
+      ],
+      blob: async (_r: string, id: string) => new TextEncoder().encode(blobs[id]),
+    });
+    const r = await cli(["pr", "diff", "3", "-R", "demo"], {
+      api,
+      git: { topLevel: async () => null },
+    });
+    expect(r).toMatchObject({ code: 0, out: "" });
+    expect(r.written.toString()).toBe(
+      "diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,2 @@\n a\r\n-b\r\n+c\r\n",
+    );
+  });
+
+  // #143: a file that is not UTF-8 came out as U+FFFD.
+  it("writes the bytes of a file that is not UTF-8 as they are, and U+FFFD for them in JSON", async () => {
+    const api = fakeApi([pullRequest({ id: "3" })], {
+      differences: async () => [{ path: "f.txt", after: { id: "b1", mode: "100644" } }],
+      blob: async () => Uint8Array.from([0x63, 0x61, 0x66, 0xe9, 0x0a]),
+    });
+    const setup = { api, git: { topLevel: async () => null } };
+    const r = await cli(["pr", "diff", "3", "-R", "demo"], setup);
+    expect(r.written.subarray(-6)).toEqual(Buffer.from([0x2b, 0x63, 0x61, 0x66, 0xe9, 0x0a]));
+    const value = json((await cli(["pr", "diff", "3", "-R", "demo", "--json"], setup)).out);
+    expect((value as { diff: string }).diff).toContain("+caf\ufffd\n");
+  });
+
+  it("shows each CR as ^M on a terminal, so a change of line endings is visible", async () => {
+    const blobs: Record<string, string> = { b1: "a\n", b2: "a\r\n" };
+    const api = fakeApi([pullRequest({ id: "3" })], {
+      differences: async () => [
+        {
+          path: "f.txt",
+          before: { id: "b1", mode: "100644" },
+          after: { id: "b2", mode: "100644" },
+        },
+      ],
+      blob: async (_r: string, id: string) => new TextEncoder().encode(blobs[id]),
+    });
+    const r = await cli(["pr", "diff", "3", "-R", "demo"], {
+      api,
+      outIsTerminal: true,
+      git: { topLevel: async () => null },
+    });
+    expect(r.out.split("\n").slice(-2)).toEqual(["-a", "+a^M"]);
+    expect(r.written.length).toBe(0);
+  });
+
+  it("builds the diff from the API outside a clone, with control characters made visible on a terminal", async () => {
     const api = fakeApi([pullRequest({ id: "3" })], changed);
     const r = await cli(["pr", "diff", "3", "-R", "demo"], {
       api,
+      outIsTerminal: true,
       git: { topLevel: async () => null },
     });
     expect(r.code).toBe(0);
@@ -509,6 +575,7 @@ describe("pr diff", () => {
       git: { topLevel: async () => null },
     });
     expect(r).toMatchObject({ code: 0, out: "" });
+    expect(r.written.length).toBe(0);
   });
 
   it("prints the PR and the diff, exact, as JSON", async () => {

@@ -12,7 +12,7 @@ import { pullRequestDiff } from "./diff.js";
 
 const PR = { repository: "r", destinationCommit: "d", sourceCommit: "s" } as PullRequest;
 
-async function diffOf(before: Uint8Array, after: Uint8Array): Promise<string> {
+async function diffOf(before: Uint8Array, after: Uint8Array): Promise<Uint8Array> {
   const blobs: Record<string, Uint8Array> = { b1: before, b2: after };
   const api = {
     differences: async () => [
@@ -24,7 +24,7 @@ async function diffOf(before: Uint8Array, after: Uint8Array): Promise<string> {
 }
 
 /** The file git apply makes of `before` with `patch`, or null when it refuses the patch. */
-function applied(before: Uint8Array, patch: string): Buffer | null {
+function applied(before: Uint8Array, patch: Uint8Array): Buffer | null {
   const dir = mkdtempSync(join(tmpdir(), "lazycc-diff-oracle-"));
   try {
     writeFileSync(join(dir, "f.txt"), before);
@@ -72,14 +72,30 @@ describe("pr diff, checked by git apply", () => {
     );
   }, 60_000);
 
-  // #142: the decoder drops the BOM.
-  it.fails("keeps a change that only adds a BOM", async () => {
+  it("turns any file of bytes without NUL into any other", async () => {
+    // Few distinct bytes, so lines repeat and hunks have context.
+    const bytes = fc
+      .uint8Array({ maxLength: 40 })
+      .map((b) =>
+        Uint8Array.from(b, (x) => [0x0a, 0x0d, 0x61, 0x81, 0xe9, 0xef, 0xbb, 0xbf, 0xff][x % 9]!),
+      );
+    await fc.assert(
+      fc.asyncProperty(bytes, bytes, async (before, after) => {
+        fc.pre(!Buffer.from(before).equals(Buffer.from(after)));
+        expect(applied(before, await diffOf(before, after))).toEqual(Buffer.from(after));
+      }),
+      { numRuns: 60 },
+    );
+  }, 60_000);
+
+  // #142: the decoder dropped the BOM.
+  it("keeps a change that only adds a BOM", async () => {
     const [before, after] = [enc.encode("a\n"), enc.encode("﻿a\n")];
     expect(applied(before, await diffOf(before, after))).toEqual(Buffer.from(after));
   });
 
-  // #143: bytes that are not UTF-8 come out as U+FFFD.
-  it.fails("keeps bytes that are not UTF-8", async () => {
+  // #143: bytes that are not UTF-8 came out as U+FFFD.
+  it("keeps bytes that are not UTF-8", async () => {
     const before = Uint8Array.from([0x63, 0x61, 0x66, 0xe9, 0x0a, 0x61, 0x0a]);
     const after = Uint8Array.from([0x63, 0x61, 0x66, 0xe9, 0x0a, 0x62, 0x0a]);
     expect(applied(before, await diffOf(before, after))).toEqual(Buffer.from(after));

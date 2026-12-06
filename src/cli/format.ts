@@ -123,13 +123,17 @@ export function viewLines(pr: PullRequest, region: string, checks: Checks | null
 
 type Place = NonNullable<CommentThread["location"]>;
 
-/** A comment's place as pr comment and pr view print it: "a.ts:12 (before)". */
+/** A comment's place as pr comment and pr view print it: "a.ts:12 (before)", or "a.ts" for the whole file. */
 export function where(l: Place): string {
-  return `${l.filePath}:${l.filePosition}${l.relativeFileVersion === "BEFORE" ? " (before)" : ""}`;
+  return `${l.filePath}${l.filePosition > 0 ? `:${l.filePosition}` : ""}${l.relativeFileVersion === "BEFORE" ? " (before)" : ""}`;
 }
 
 export function placeJson(l: Place) {
-  return { path: l.filePath, line: l.filePosition, side: l.relativeFileVersion.toLowerCase() };
+  return {
+    path: l.filePath,
+    line: l.filePosition > 0 ? l.filePosition : null,
+    side: l.relativeFileVersion.toLowerCase(),
+  };
 }
 
 /** pr view --comments: each thread under its place, replies indented, with the ids pr comment takes. */
