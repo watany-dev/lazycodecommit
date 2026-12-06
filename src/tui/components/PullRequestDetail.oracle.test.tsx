@@ -153,7 +153,7 @@ const CONTROL = /[\x00-\x09\x0b-\x1f\x7f-\x9f]/;
 
 describe("other people's text reaches the terminal escaped", () => {
   // #152: a file path can hold any byte but NUL and "/".
-  it.fails("in the merge dialog's conflicting files", () => {
+  it("in the merge dialog's conflicting files", () => {
     const { lastFrame } = render(
       <ConflictDisplay
         conflictSummary={{
@@ -171,7 +171,7 @@ describe("other people's text reaches the terminal escaped", () => {
 
 describe("every comment thread is drawn", () => {
   // #157: a comment on a whole file has no line.
-  it.fails("a comment on a file as a whole", () => {
+  it("a comment on a file as a whole", () => {
     const lines = buildDisplayLines(
       [{ beforeBlob: { blobId: "b", path: "a.txt" }, afterBlob: { blobId: "c", path: "a.txt" } }],
       new Map([["b:c", { before: "x\n", after: "y\n" }]]),

@@ -86,7 +86,7 @@ export interface Git {
    * `git diff before after` as a patch git apply takes, whatever the user's
    * diff config says about colors, prefixes, renames or external tools.
    */
-  diff(before: string, after: string): Promise<string>;
+  diff(before: string, after: string): Promise<Uint8Array>;
   /** Contents of a blob. */
   blob(id: string): Promise<Buffer>;
   /** Up to `max` commits in `base..head` along first parents, oldest first. */
@@ -129,6 +129,21 @@ export function createGit(cwd: string): Git {
     const r = await git(args);
     if (!r.ok) throw new GitError(args, r.stderr, r.code);
     return r.stdout;
+  }
+
+  /** stdout as it is, for file contents. */
+  function bytes(args: string[]): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      execFile(
+        "git",
+        args,
+        { cwd, encoding: "buffer", maxBuffer: 64 * 1024 * 1024 },
+        (error, stdout, stderr) => {
+          if (error) reject(new GitError(args, stderr.toString("utf8"), error.code as number));
+          else resolve(stdout);
+        },
+      );
+    });
   }
 
   /** For commands the user watches: git's progress and errors go straight to stderr, so stdout stays clean for --json. */
@@ -238,8 +253,9 @@ export function createGit(cwd: string): Git {
       return changes;
     },
 
+    // Bytes: a file's text may be in any encoding, and the patch must match it.
     diff: (before, after) =>
-      required([
+      bytes([
         "diff",
         "--no-color",
         "--no-ext-diff",
@@ -254,20 +270,7 @@ export function createGit(cwd: string): Git {
         "--",
       ]),
 
-    blob(id) {
-      const args = ["cat-file", "blob", id];
-      return new Promise((resolve, reject) => {
-        execFile(
-          "git",
-          args,
-          { cwd, encoding: "buffer", maxBuffer: 64 * 1024 * 1024 },
-          (error, stdout, stderr) => {
-            if (error) reject(new GitError(args, stderr.toString("utf8"), error.code as number));
-            else resolve(stdout);
-          },
-        );
-      });
-    },
+    blob: (id) => bytes(["cat-file", "blob", id]),
 
     async remoteBranches() {
       const out = await required([

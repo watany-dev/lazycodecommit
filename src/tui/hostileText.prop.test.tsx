@@ -215,6 +215,9 @@ describe("the review screen, on text an attacker wrote", () => {
           await press(screen, "m");
           await settle();
           look("merge");
+          await press(screen, "\r");
+          await vi.waitFor(() => expect(screen.lastFrame()).toContain("Cannot merge"));
+          look("merge conflicts");
           await press(screen, "\u001b");
           await press(screen, "D");
           look("drafts");

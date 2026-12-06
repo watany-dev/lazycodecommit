@@ -89,11 +89,14 @@ import { ISSUE_COMMANDS, ISSUE_USAGE, runIssue } from "./issue.js";
 
 export interface Io {
   out(line: string): void;
+  /** Bytes to stdout as they are: only for data meant for a pipe, never a terminal. */
+  write(bytes: Uint8Array): void;
   err(line: string): void;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly cwd: string;
   /** stdin and stdout are both a terminal. */
   readonly interactive: boolean;
+  readonly outIsTerminal: boolean;
   confirm(question: string): Promise<boolean>;
   edit(text: string): Promise<string>;
   readFile(path: string, within?: string): Promise<string | null>;
@@ -830,8 +833,13 @@ async function runCommand(
       case "pr diff": {
         const pr = await resolvePullRequest(positionals[0], prDeps);
         const diff = await pullRequestDiff(pr, { api, ...(ctx.clone ? { git } : {}) });
-        if (json) print({ pullRequest: prJson(pr, region), diff });
-        else if (diff) io.out(diff.replace(/\n$/, ""));
+        // JSON holds text: bytes that are not UTF-8 become U+FFFD there.
+        const text = () => new TextDecoder().decode(diff);
+        if (json) print({ pullRequest: prJson(pr, region), diff: text() });
+        // A patch is exact or git apply refuses it; only a terminal needs its
+        // controls made visible, and a CR shown too, or CRLF would read as LF.
+        else if (!io.outIsTerminal) io.write(diff);
+        else if (diff.length > 0) io.out(text().replaceAll("\r", "^M").replace(/\n$/, ""));
         return 0;
       }
       case "pr view": {

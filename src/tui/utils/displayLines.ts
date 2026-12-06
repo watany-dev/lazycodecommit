@@ -186,10 +186,18 @@ export function buildDisplayLines(
   // Index inline comments by file, then by line number per version, so the
   // diff loop below can resolve anchors with integer lookups (no key strings).
   const inlineThreadsByFile = new Map<string, FileThreadIndex>();
+  // A comment on the file as a whole has no line: it goes under the file's header.
+  const fileThreadsByFile = new Map<string, ThreadEntry[]>();
   for (let i = 0; i < commentThreads.length; i++) {
     const thread = commentThreads[i]!;
     const location = thread.location;
     if (!location || thread.outdated) continue;
+    if (location.filePosition < 1) {
+      const entries = fileThreadsByFile.get(location.filePath);
+      if (entries) entries.push({ thread, index: i });
+      else fileThreadsByFile.set(location.filePath, [{ thread, index: i }]);
+      continue;
+    }
 
     let fileIndex = inlineThreadsByFile.get(location.filePath);
     if (!fileIndex) {
@@ -205,10 +213,26 @@ export function buildDisplayLines(
     }
   }
 
+  const appendThreads = (entries: ThreadEntry[]) => {
+    for (const { thread, index: threadIdx } of entries) {
+      appendThreadLines(
+        lines,
+        thread,
+        threadIdx,
+        collapsedThreads,
+        getThreadKey(thread, threadIdx),
+        "inline",
+        reactionsByComment,
+      );
+    }
+  };
+
   for (const diff of differences) {
     const filePath = diff.afterBlob?.path ?? diff.beforeBlob?.path ?? "(unknown file)";
     lines.push({ type: "header", text: printable(filePath) });
     lines.push({ type: "separator", text: SEPARATOR_TEXT });
+    const wholeFile = fileThreadsByFile.get(filePath);
+    if (wholeFile) appendThreads(wholeFile);
 
     const key = blobKey(diff);
     const texts = diffTexts.get(key);
@@ -242,19 +266,6 @@ export function buildDisplayLines(
       }
       // Only files that actually have inline threads pay the per-line lookup cost.
       const fileThreads = inlineThreadsByFile.get(filePath);
-      const appendThreads = (entries: ThreadEntry[]) => {
-        for (const { thread, index: threadIdx } of entries) {
-          appendThreadLines(
-            lines,
-            thread,
-            threadIdx,
-            collapsedThreads,
-            getThreadKey(thread, threadIdx),
-            "inline",
-            reactionsByComment,
-          );
-        }
-      };
       for (const dl of diffLines) {
         lines.push(dl);
 
@@ -339,7 +350,8 @@ export function buildDisplayLines(
     for (const { thread, index: threadIdx } of earlier) {
       const { filePath, filePosition, relativeFileVersion } = thread.location!;
       const side = relativeFileVersion === "BEFORE" ? " (old)" : "";
-      lines.push({ type: "comment-header", text: `${printable(filePath)}:${filePosition}${side}` });
+      const line = filePosition > 0 ? `:${filePosition}` : "";
+      lines.push({ type: "comment-header", text: `${printable(filePath)}${line}${side}` });
       appendThreadLines(
         lines,
         thread,
