@@ -31,3 +31,9 @@ Accepted.
 - 4 は `GetPullRequest` の結果だけで判定できるので、API 呼び出しは増えない。
 - 承認プールのパターン照合を実装する必要がある。読めない形式のルールがあれば、
   その PR は承認待ちから外さずに残す（見落とすより、余分に出る方を選ぶ）。
+- `CodeCommitApprovers:<アカウント>:<名前>` の形は、AWS の説明
+  （`create-pull-request-approval-rule` の `--approval-rule-content`）どおり、
+  IAM ユーザー `user/[パス/]<名前>` とフェデレーションユーザー
+  `federated-user/<名前>` にだけ一致させる。ロールのセッション（SSO を含む）は
+  セッション名が同じでも一致しない。名前にワイルドカードがあるときの照合は
+  説明がないので、読めない形式として扱う。実機での数え方は realcheck で確かめる。

@@ -21,10 +21,12 @@ async function cli(args: string[], setup: Setup) {
   const deps: Deps = {
     io: {
       out: (l) => out.push(l),
+      write: () => {},
       err: (l) => err.push(l),
       env: {},
       cwd: "/work",
       interactive: setup.interactive ?? false,
+      outIsTerminal: setup.interactive ?? false,
       confirm: async () => true,
       edit: async (t) => {
         edits.push(t);

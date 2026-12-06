@@ -640,6 +640,7 @@ async function lastActivity() {
     comments.inline = r.out?.comment?.commentId;
     return ok(r);
   });
+  await fileLevelComment(id, target());
   await step("self", "reply", async () =>
     ok(
       await api(
@@ -758,6 +759,9 @@ async function lastActivity() {
       approved ? "PASS" : "DIFF",
       JSON.stringify(states.out?.approvals ?? states.name),
     );
+    if (approved) await shortPool(id);
+    else
+      record("pool.short", "Short pool form checks", "SKIP", "the other identity did not approve");
     await step("other", "revoke (lazycc pr approve --revoke)", async () => {
       const r = lazy(
         "pr approve --revoke as other",
@@ -872,6 +876,47 @@ async function commentsAfterPush(id, before, pr) {
     typeof pair === "string"
       ? pair
       : `${holds(pair) ? "returns" : "lacks"} them (${pair.length} comments)`,
+  );
+}
+
+/**
+ * #157: Location.filePosition is optional in the API reference, and the console
+ * can comment on a file as a whole. lazycc reads a missing filePosition as a
+ * comment on the whole file; this records what CodeCommit stores and returns.
+ */
+async function fileLevelComment(id, target) {
+  const title =
+    "A comment on a file as a whole: what GetCommentsForPullRequest returns (aws/review.ts getComments)";
+  const posted = await api(
+    "PostCommentForPullRequest (file level)",
+    new cc.PostCommentForPullRequestCommand({
+      ...target,
+      content: "realcheck: whole file",
+      location: { filePath: "src/a.txt", relativeFileVersion: "AFTER" },
+    }),
+  );
+  if (!posted.ok)
+    return record("comments.file-level", title, "INFO", `post refused: ${ok(posted)}`);
+  const commentId = posted.out.comment?.commentId;
+  const read = await api(
+    "GetCommentsForPullRequest (file level)",
+    new cc.GetCommentsForPullRequestCommand({ pullRequestId: id }),
+  );
+  const thread = read.ok
+    ? (read.out.commentsForPullRequestData ?? []).find((t) =>
+        (t.comments ?? []).some((c) => c.commentId === commentId),
+      )
+    : undefined;
+  record(
+    "comments.file-level",
+    title,
+    "INFO",
+    read.ok
+      ? `posted as ${JSON.stringify(posted.out.location)}, read back as ${JSON.stringify(thread?.location ?? null)}`
+      : ok(read),
+  );
+  manual.push(
+    `File-level comment: during --keep, comment on src/a.txt as a whole in the console (the icon next to the file name) and check that \`lazycc pr view ${id} --comments\` lists it as "src/a.txt" (no ":0") and the review screen shows it under the file's header.`,
   );
 }
 
@@ -1012,6 +1057,79 @@ async function approvals() {
         approvalState: "REVOKE",
       }),
     );
+}
+
+/**
+ * #153: which `CodeCommitApprovers:<account>:<name>` rules count the other
+ * identity's approval. lazycc (core/inbox.ts matchesMember) follows the AWS CLI
+ * reference: user/[path/]<name> and federated-user/<name> count, a role session
+ * does not under its session name or role name, and a wildcard name is unknown.
+ */
+async function shortPool(id) {
+  const [type, ...rest] = state.other.split(":").slice(5).join(":").split("/");
+  const name = rest.at(-1);
+  if (!name) return record("pool.short", "Short pool form checks", "SKIP", `caller type ${type}`);
+  const cases =
+    type === "assumed-role"
+      ? [
+          ["session", name, false],
+          ["role", rest[0], false],
+          ["wildcard", `*${name}`, undefined],
+        ]
+      : [[type, name, type === "user" || type === "federated-user" ? true : undefined]];
+  const created = [];
+  try {
+    for (const [label, member] of cases) {
+      const r = await api(
+        `CreatePullRequestApprovalRule (pool ${label})`,
+        new cc.CreatePullRequestApprovalRuleCommand({
+          pullRequestId: id,
+          approvalRuleName: `realcheck-pool-${label}`,
+          approvalRuleContent: JSON.stringify({
+            Version: "2018-11-08",
+            Statements: [
+              {
+                Type: "Approvers",
+                NumberOfApprovalsNeeded: 1,
+                ApprovalPoolMembers: [`CodeCommitApprovers:${account}:${member}`],
+              },
+            ],
+          }),
+        }),
+      );
+      if (!r.ok) return record("pool.short", "Short pool form checks", "SKIP", ok(r));
+      created.push(label);
+    }
+    const ev = await api(
+      "EvaluatePullRequestApprovalRules (pool)",
+      new cc.EvaluatePullRequestApprovalRulesCommand({
+        pullRequestId: id,
+        revisionId: (await getPr(id)).revisionId,
+      }),
+    );
+    const satisfied = ev.out?.evaluation?.approvalRulesSatisfied ?? [];
+    for (const [label, , want] of cases) {
+      const counted = satisfied.includes(`realcheck-pool-${label}`);
+      const expect = want === undefined ? "no expectation" : want ? "counted" : "not counted";
+      record(
+        `pool.short.${label}`,
+        `The other identity's approval under CodeCommitApprovers:<ACCOUNT>:<${label} name> (#153)`,
+        !ev.ok ? "FAIL" : want === undefined ? "INFO" : counted === want ? "PASS" : "DIFF",
+        ev.ok
+          ? `${counted ? "counted" : "not counted"} (lazycc: ${expect}; core/inbox.ts matchesMember)`
+          : ok(ev),
+      );
+    }
+  } finally {
+    for (const label of created)
+      await api(
+        `DeletePullRequestApprovalRule (pool ${label})`,
+        new cc.DeletePullRequestApprovalRuleCommand({
+          pullRequestId: id,
+          approvalRuleName: `realcheck-pool-${label}`,
+        }),
+      );
+  }
 }
 
 /** ADR 0012: can the author override, and does an override outlive a push? */

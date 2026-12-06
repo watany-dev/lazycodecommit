@@ -7,8 +7,10 @@ import {
   branchLines,
   inboxJson,
   inboxLines,
+  placeJson,
   statusLines,
   viewLines,
+  where,
 } from "./format.js";
 
 const rules = (r: Partial<RuleEvaluation>): RuleEvaluation => ({
@@ -171,5 +173,19 @@ describe("statusLines", () => {
     );
     expect(lines[1]).toBe("  approval rules: ✓ a, ✗ b");
     expect(lines[2]).toBe("  approved by:    x, y");
+  });
+});
+
+describe("a comment on a whole file", () => {
+  // #157: no line, so the place is the file alone.
+  const file = { filePath: "a.txt", filePosition: 0, relativeFileVersion: "AFTER" as const };
+
+  it("prints the file without a line number", () => {
+    expect(where(file)).toBe("a.txt");
+    expect(where({ ...file, filePosition: 3 })).toBe("a.txt:3");
+  });
+
+  it("gives a null line in JSON", () => {
+    expect(placeJson(file)).toEqual({ path: "a.txt", line: null, side: "after" });
   });
 });

@@ -13,10 +13,12 @@ function deps(interactive: boolean, out: string[], err: string[]): Deps {
   return {
     io: {
       out: (l) => out.push(l),
+      write: (bytes) => out.push(new TextDecoder().decode(bytes)),
       err: (l) => err.push(l),
       env: {},
       cwd: "/work",
       interactive,
+      outIsTerminal: interactive,
       confirm: async () => true,
       edit: async (t) => t,
       readFile: async (path) => (path === "body.md" ? "From a file" : null),
