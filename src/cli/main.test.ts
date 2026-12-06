@@ -460,6 +460,82 @@ describe("pr view", () => {
   });
 });
 
+describe("pr diff", () => {
+  const changed = {
+    differences: async () => [{ path: "a.txt", before: { id: "b1", mode: "100644" } }],
+    blob: async () => new TextEncoder().encode("gone\x1b[31m\n"),
+  };
+
+  it("prints git's diff of the current branch's PR inside the clone", async () => {
+    const api = fakeApi([pullRequest({ id: "3", mergeBase: "mb", sourceCommit: "s3" })]);
+    const asked: string[] = [];
+    const r = await cli(["pr", "diff"], {
+      api,
+      git: {
+        diff: async (before, after) => {
+          asked.push(`${before}..${after}`);
+          return "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n";
+        },
+      },
+    });
+    expect(r.code).toBe(0);
+    expect(asked).toEqual(["mb..s3"]);
+    expect(r.out).toBe("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b");
+  });
+
+  it("builds the diff from the API outside a clone, with control characters made visible", async () => {
+    const api = fakeApi([pullRequest({ id: "3" })], changed);
+    const r = await cli(["pr", "diff", "3", "-R", "demo"], {
+      api,
+      git: { topLevel: async () => null },
+    });
+    expect(r.code).toBe(0);
+    expect(r.out.split("\n")).toEqual([
+      "diff --git a/a.txt b/a.txt",
+      "deleted file mode 100644",
+      "--- a/a.txt",
+      "+++ /dev/null",
+      "@@ -1 +0,0 @@",
+      "-gone^[[31m",
+    ]);
+  });
+
+  it("prints nothing for a PR without changes", async () => {
+    const api = fakeApi([pullRequest({ id: "3" })], { differences: async () => [] });
+    const r = await cli(["pr", "diff", "3", "-R", "demo"], {
+      api,
+      git: { topLevel: async () => null },
+    });
+    expect(r).toMatchObject({ code: 0, out: "" });
+  });
+
+  it("prints the PR and the diff, exact, as JSON", async () => {
+    const api = fakeApi([pullRequest({ id: "3" })], changed);
+    const r = await cli(["pr", "diff", "3", "-R", "demo", "--json"], {
+      api,
+      git: { topLevel: async () => null },
+    });
+    const value = json(r.out) as { pullRequest: { id: string }; diff: string };
+    expect(value.pullRequest.id).toBe("3");
+    expect(value.diff).toContain("-gone\x1b[31m\n");
+  });
+
+  it("prints on a terminal too instead of opening the review screen", async () => {
+    const api = fakeApi([pullRequest({ id: "3" })], changed);
+    const r = await cli(["pr", "diff", "3", "-R", "demo"], {
+      api,
+      interactive: true,
+      git: { topLevel: async () => null },
+    });
+    expect(r.reviews).toEqual([]);
+    expect(r.out).toContain("-gone");
+  });
+
+  it("exits 1 when there is no PR", async () => {
+    expect((await cli(["pr", "diff"])).code).toBe(1);
+  });
+});
+
 const build = (id: string, status: string, commit: string): CiRun => ({
   id,
   status,
@@ -1322,16 +1398,104 @@ describe("pr close", () => {
   });
 });
 
+describe("pr reopen", () => {
+  const closedPr = pullRequest({ id: "6", status: "CLOSED", title: "Fix it" });
+
+  it("opens a new PR from the closed one's branches", async () => {
+    const api = fakeApi([closedPr]);
+    const r = await cli(["pr", "reopen", "6"], { api });
+    expect(r.code).toBe(0);
+    expect(r.out.split("\n")).toEqual([
+      "Opened #42 Fix it from the branches of #6 (CodeCommit cannot reopen a closed pull request)",
+      expect.stringContaining("/pull-requests/42/details"),
+    ]);
+    expect(api.created).toHaveLength(1);
+    const j = await cli(["pr", "reopen", "6", "--json"], { api: fakeApi([closedPr]) });
+    expect(json(j.out)).toMatchObject({ reopenedFrom: "6", id: "42", status: "OPEN" });
+  });
+
+  it("exits 1 and points at an open PR from the same branches", async () => {
+    const api = fakeApi([closedPr, pullRequest({ id: "7", title: "Again" })]);
+    const r = await cli(["pr", "reopen", "6"], { api });
+    expect(r.code).toBe(1);
+    expect(r.out).toBe("");
+    expect(r.err).toContain("A pull request from topic into main is already open: #7 Again");
+    expect(r.err).toContain("/pull-requests/7/details");
+    const j = await cli(["pr", "reopen", "6", "--json"], { api });
+    expect(j.code).toBe(1);
+    expect(json(j.out)).toMatchObject({ existing: true, id: "7" });
+    expect(api.created).toEqual([]);
+  });
+
+  it("needs an id", async () => {
+    const r = await cli(["pr", "reopen"], { api: fakeApi([closedPr]) });
+    expect(r).toMatchObject({ code: 2 });
+    expect(r.err).toContain("pr reopen needs a pull request id");
+  });
+
+  it("refuses an open PR with exit 1", async () => {
+    const r = await cli(["pr", "reopen", "1"], { api: fakeApi([pullRequest()]) });
+    expect(r).toMatchObject({ code: 1, err: "lazycc: #1 is already open." });
+  });
+});
+
+const editApi = () => fakeApi([pullRequest({ id: "6", title: "Old", description: "Body" })]);
+
+describe("pr edit", () => {
+  it("updates the title and prints the PR", async () => {
+    const a = editApi();
+    const r = await cli(["pr", "edit", "6", "-t", "New \x1b[2Jtitle"], { api: a });
+    expect(r.code).toBe(0);
+    expect(a.writes).toEqual(["title 6 New \x1b[2Jtitle"]);
+    expect(r.out.split("\n")[0]).toBe("Updated the title of #6 New ^[[2Jtitle");
+    expect(r.out).toContain("/pull-requests/6/details");
+  });
+
+  it("names both fields, and prints JSON", async () => {
+    const r = await cli(["pr", "edit", "6", "-t", "T", "-b", "B", "--json"], { api: editApi() });
+    expect(r.code).toBe(0);
+    expect(json(r.out)).toMatchObject({ id: "6", title: "T", description: "B" });
+    const t = await cli(["pr", "edit", "6", "-t", "T", "-b", "B"], { api: editApi() });
+    expect(t.out.split("\n")[0]).toBe("Updated the title and description of #6 T");
+  });
+
+  it("opens the editor on a terminal", async () => {
+    const a = editApi();
+    const r = await cli(["pr", "edit", "6"], {
+      api: a,
+      interactive: true,
+      edit: async (text) => text.replace("Body", "Better body"),
+    });
+    expect(r.code).toBe(0);
+    expect(a.writes).toEqual(["description 6 Better body"]);
+  });
+
+  it("says so and exits 0 when nothing changed", async () => {
+    const a = editApi();
+    const r = await cli(["pr", "edit", "6", "-t", "Old"], { api: a });
+    expect(r).toMatchObject({ code: 0, err: "No changes to #6 Old" });
+    expect(a.writes).toEqual([]);
+  });
+
+  it("exits 2 without a terminal or a flag", async () => {
+    const r = await cli(["pr", "edit", "6"], { api: editApi() });
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("Not a terminal: pass --title, --body or --body-file");
+  });
+});
+
 describe("writes to a PR that is no longer open", () => {
-  it.each([[["pr", "approve", "6"]], [["pr", "merge", "6", "--ff"]], [["pr", "close", "6"]]])(
-    "%j refuses a merged PR without calling AWS",
-    async (args) => {
-      const a = fakeApi([pullRequest({ id: "6", status: "CLOSED", isMerged: true })]);
-      const r = await cli(args, { api: a });
-      expect(r).toMatchObject({ code: 1, err: "lazycc: #6 is already merged." });
-      expect(a.writes).toEqual([]);
-    },
-  );
+  it.each([
+    [["pr", "approve", "6"]],
+    [["pr", "merge", "6", "--ff"]],
+    [["pr", "close", "6"]],
+    [["pr", "edit", "6", "-t", "x"]],
+  ])("%j refuses a merged PR without calling AWS", async (args) => {
+    const a = fakeApi([pullRequest({ id: "6", status: "CLOSED", isMerged: true })]);
+    const r = await cli(args, { api: a });
+    expect(r).toMatchObject({ code: 1, err: "lazycc: #6 is already merged." });
+    expect(a.writes).toEqual([]);
+  });
 
   it("names a closed PR as closed", async () => {
     const a = fakeApi([pullRequest({ id: "6", status: "CLOSED" })]);

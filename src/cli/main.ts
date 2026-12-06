@@ -28,6 +28,7 @@ import {
   resolveAccountContext,
   resolveContext,
 } from "../core/context.js";
+import { pullRequestDiff } from "../core/diff.js";
 import { UsageError, UserError } from "../core/errors.js";
 import { type HomeActions, homeActions } from "../core/home.js";
 import {
@@ -40,16 +41,19 @@ import {
   watchedRepositories,
 } from "../core/inbox.js";
 import {
+  alreadyOpen,
   approvePullRequest,
   checkoutPullRequest,
   closePullRequest,
   concurrency,
   consoleUrl,
   createPullRequest,
+  editPullRequest,
   listPullRequests,
   mergePullRequest,
   type PrDeps,
   pullRequestStatus,
+  reopenPullRequest,
   resolvePullRequest,
 } from "../core/pr.js";
 import { printable } from "../core/text.js";
@@ -118,6 +122,7 @@ Usage:
   lazycc pr create [-B base] [-H head] [-t title] [-b body | -F file] [--fill] [--push | --no-push] [--dry-run]
   lazycc pr list [--state open|closed] [-L limit]   the newest N created, most recently active first
   lazycc pr view [<id>] [--comments]
+  lazycc pr diff [<id>]   the changes as a unified diff, from the merge base
   lazycc pr status
   lazycc pr checkout <id>
   lazycc pr comment [<id>] [-b body | -F file] [--path file --line n [--before]]
@@ -127,6 +132,8 @@ Usage:
   lazycc pr approve [<id>] [--revoke]
   lazycc pr merge [<id>] [--ff | --squash | --three-way]
   lazycc pr close [<id>]
+  lazycc pr reopen <id>   a new PR from a closed one's branches: CodeCommit cannot reopen
+  lazycc pr edit [<id>] [-t title] [-b body | -F file]
   lazycc branch
   lazycc branch delete <name> [--yes]   on CodeCommit; local branches are left alone
   lazycc browse [<repo>] [--ref branch|commit] [--path path]
@@ -183,6 +190,7 @@ const COMMANDS: Record<string, { options: Options; positionals: number }> = {
     options: { state: { type: "string", short: "s" }, limit: { type: "string", short: "L" } },
   },
   "pr view": { positionals: 1, options: { comments: { type: "boolean" } } },
+  "pr diff": { positionals: 1, options: {} },
   "pr status": { positionals: 0, options: {} },
   "pr checkout": { positionals: 1, options: {} },
   "pr comment": {
@@ -210,6 +218,15 @@ const COMMANDS: Record<string, { options: Options; positionals: number }> = {
     },
   },
   "pr close": { positionals: 1, options: {} },
+  "pr reopen": { positionals: 1, options: {} },
+  "pr edit": {
+    positionals: 1,
+    options: {
+      title: { type: "string", short: "t" },
+      body: { type: "string", short: "b" },
+      "body-file": { type: "string", short: "F" },
+    },
+  },
   branch: { positionals: 0, options: {} },
   "branch delete": { positionals: 1, options: { yes: { type: "boolean", short: "y" } } },
   status: { positionals: 0, options: {} },
@@ -356,8 +373,8 @@ export async function run(args: readonly string[], rawDeps: Deps): Promise<numbe
     }
     // An empty name (-R "$UNSET") would otherwise fall back to the clone's remote.
     if (values["repo"] === "") throw new UsageError("--repo needs a repository name");
-    if (command === "pr checkout" && positionals[0] === undefined) {
-      throw new UsageError("pr checkout needs a pull request id");
+    if ((command === "pr checkout" || command === "pr reopen") && positionals[0] === undefined) {
+      throw new UsageError(`${command} needs a pull request id`);
     }
     if (command === "branch delete") {
       if (!positionals[0]) throw new UsageError("branch delete needs a branch name");
@@ -581,9 +598,7 @@ async function runCommand(
       if (result.kind === "exists") {
         // The shape of pr view --json (spec: PR 作成), CI results included.
         if (json) print({ existing: true, ...(await viewJson(result.pr)) });
-        io.err(
-          `A pull request from ${result.pr.sourceBranch} into ${result.pr.destinationBranch} is already open: #${result.pr.id} ${printable(result.pr.title)}`,
-        );
+        io.err(alreadyOpen(result.pr));
         if (!json) io.err(url);
         return 1;
       }
@@ -726,6 +741,45 @@ async function runCommand(
       const pr = await closePullRequest(positionals[0], prDeps);
       if (json) print(prJson(pr, region));
       else done(`Closed #${pr.id} ${printable(pr.title)}`, pr);
+      return 0;
+    }
+    case "pr reopen": {
+      const from = positionals[0] as string;
+      const { kind, pr } = await reopenPullRequest(from, prDeps);
+      if (kind === "exists") {
+        if (json) print({ existing: true, ...(await viewJson(pr)) });
+        io.err(alreadyOpen(pr));
+        if (!json) io.err(consoleUrl(region, pr.repository, pr.id));
+        return 1;
+      }
+      if (json) print({ reopenedFrom: from, ...(await viewJson(pr)) });
+      else
+        done(
+          `Opened #${pr.id} ${printable(pr.title)} from the branches of #${from} (CodeCommit cannot reopen a closed pull request)`,
+          pr,
+        );
+      return 0;
+    }
+    case "pr edit": {
+      const { pr, changed } = await editPullRequest(
+        positionals[0],
+        {
+          ...optional("title", str(values, "title")),
+          ...optional("body", str(values, "body")),
+          ...optional("bodyFile", str(values, "body-file")),
+        },
+        prDeps,
+      );
+      if (json) print(prJson(pr, region));
+      else if (changed.length === 0) io.err(`No changes to #${pr.id} ${printable(pr.title)}`);
+      else done(`Updated the ${changed.join(" and ")} of #${pr.id} ${printable(pr.title)}`, pr);
+      return 0;
+    }
+    case "pr diff": {
+      const pr = await resolvePullRequest(positionals[0], prDeps);
+      const diff = await pullRequestDiff(pr, { api, ...(ctx.clone ? { git } : {}) });
+      if (json) print({ pullRequest: prJson(pr, region), diff });
+      else if (diff) io.out(diff.replace(/\n$/, ""));
       return 0;
     }
     case "pr view": {
