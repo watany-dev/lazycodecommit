@@ -293,6 +293,27 @@ describe("createIssue", () => {
     expect(r.fileAt("issue/3/issue.md")).toBeUndefined();
   });
 
+  // The same caller creating two issues at once (a script running create in
+  // parallel) writes the same author and created: only our own text means our
+  // commit landed.
+  it("writes an issue the same caller created at the same moment at the number it tried", async () => {
+    const r = repo({ files: { "issue/1/issue.md": issue("one") } });
+    const twin = formatFrontMatter(
+      [
+        ["title", "twin"],
+        ["state", "open"],
+        ["author", "arn:aws:iam::123456789012:user/me"],
+        ["created", "2026-11-21T05:10:00.123Z"],
+      ],
+      "",
+    );
+    r.raceOnce(() => r.put({ "issue/2/issue.md": twin }));
+    const created = await createIssue(r.deps, { title: "mine", body: "", labels: [] });
+    expect(created.number).toBe(3);
+    expect(r.fileAt("issue/2/issue.md")).toBe(twin);
+    expect(r.fileAt("issue/3/issue.md")).toContain("title: mine");
+  });
+
   it("still numbers after an issue someone else created at the number it tried", async () => {
     const r = repo({ files: { "issue/1/issue.md": issue("one") } });
     r.raceOnce(() => r.put({ "issue/2/issue.md": "broken" }));

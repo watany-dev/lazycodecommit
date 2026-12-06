@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 import type { RuleEvaluation } from "../aws/codecommit.js";
 import type { Inbox, InboxItem } from "../core/inbox.js";
 import { pullRequest } from "../testing/fakes.js";
-import { branchJson, inboxJson, inboxLines, statusLines, viewLines } from "./format.js";
+import {
+  branchJson,
+  branchLines,
+  inboxJson,
+  inboxLines,
+  statusLines,
+  viewLines,
+} from "./format.js";
 
 const rules = (r: Partial<RuleEvaluation>): RuleEvaluation => ({
   approved: false,
@@ -98,6 +105,39 @@ describe("branchJson", () => {
       ],
     });
     expect(json.branches[0]).toMatchObject({ approvalRules: r, ahead: 0, behind: 3 });
+  });
+});
+
+describe("branchLines", () => {
+  it("marks a non-default branch that an open PR targets", () => {
+    const target = { id: "5", title: "t" };
+    const lines = branchLines({
+      repository: "demo",
+      rows: [
+        { name: "main", isDefault: true, tip: "m", state: "none", target },
+        { name: "release", isDefault: false, tip: "r", state: "none", target },
+      ],
+    });
+    expect(lines).toEqual(["* main     -", "  release  -      target of #5"]);
+  });
+});
+
+describe("branchJson", () => {
+  it("passes on the open PR a branch is the destination of", () => {
+    const json = branchJson({
+      repository: "demo",
+      rows: [
+        {
+          name: "release",
+          isDefault: false,
+          tip: "r",
+          state: "none",
+          target: { id: "5", title: "t" },
+        },
+        { name: "wip", isDefault: false, tip: "w", state: "none" },
+      ],
+    });
+    expect(json.branches.map((b) => b.target)).toEqual([{ id: "5", title: "t" }, null]);
   });
 });
 

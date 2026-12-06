@@ -6,6 +6,8 @@ import {
   type CommentDraft,
   type Commits,
   canEdit,
+  carryDrafts,
+  describeCarried,
   describeFailure,
   draftKey,
   draftStorage,
@@ -545,5 +547,116 @@ describe("draftKey", () => {
     ).toBe("444455556666/5");
     expect(draftKey({ pullRequestId: "5" })).toBe("unknown/5");
     expect(draftKey({})).toBe("unknown/");
+  });
+});
+
+describe("carryDrafts", () => {
+  const FROM = "111122223333/5";
+  const TO = "111122223333/8";
+  const setup = (drafts: unknown[], existing?: unknown[]) => {
+    const state = fakeState();
+    state.draftLists.set(`us-east-1/${FROM}`, JSON.parse(JSON.stringify(drafts)));
+    if (existing) state.draftLists.set(`us-east-1/${TO}`, JSON.parse(JSON.stringify(existing)));
+    return { state, storage: draftStorage(state.drafts, "us-east-1") };
+  };
+
+  it("moves a closed PR's drafts to the new PR and removes them from the old one", async () => {
+    const g = general();
+    const i = inline();
+    const { state, storage } = setup([g, i]);
+    const r = await carryDrafts(storage, FROM, TO, "5");
+    expect(r).toEqual({ carried: 2, replies: 0 });
+    expect(state.draftLists.has(`us-east-1/${FROM}`)).toBe(false);
+    const moved = parseDrafts(state.draftLists.get(`us-east-1/${TO}`));
+    expect(moved.map((d) => [d.id, d.content, d.target])).toEqual([
+      [g.id, g.content, g.target],
+      [i.id, i.content, i.target],
+    ]);
+  });
+
+  it("says a copy stayed on the closed PR when removing it there fails", async () => {
+    const { state, storage } = setup([general()]);
+    const save = storage.save;
+    storage.save = async (key, list) => {
+      if (key.endsWith(FROM)) throw new Error("locked");
+      return save(key, list);
+    };
+    const r = await carryDrafts(storage, FROM, TO, "5");
+    expect(r).toEqual({ carried: 1, replies: 0, kept: true });
+    expect(parseDrafts(state.draftLists.get(`us-east-1/${TO}`))).toHaveLength(1);
+    expect(describeCarried(r, "5", "8")).toBe(
+      "Moved 1 draft from #5 to #8. A copy is still on #5: delete it there.",
+    );
+  });
+
+  it("turns a reply, whose comment is on the closed PR, into a general comment quoting it", async () => {
+    const { state, storage } = setup([reply()]);
+    expect(await carryDrafts(storage, FROM, TO, "5")).toEqual({ carried: 1, replies: 1 });
+    const [d] = parseDrafts(state.draftLists.get(`us-east-1/${TO}`));
+    expect(d?.target).toEqual({ kind: "general" });
+    expect(d?.content).toBe("> bob on #5: why?\n\nreply");
+  });
+
+  it("forgets sends made on the old PR, with a new token, and keeps a moved line marked", async () => {
+    const sent: CommentDraft = {
+      ...general(),
+      sent: OLD,
+      problem: { kind: "unknown", message: "timeout" },
+    };
+    const failed: CommentDraft = {
+      ...general(),
+      sent: OLD,
+      problem: { kind: "failed", message: "no" },
+    };
+    const moved: CommentDraft = {
+      ...inline(),
+      problem: { kind: "moved", message: "line changed" },
+    };
+    const { state, storage } = setup([sent, failed, moved]);
+    await carryDrafts(storage, FROM, TO, "5");
+    const [a, b, c] = parseDrafts(state.draftLists.get(`us-east-1/${TO}`));
+    for (const [after, before] of [
+      [a, sent],
+      [b, failed],
+    ] as const) {
+      expect(after?.sent).toBeUndefined();
+      expect(after?.problem).toBeUndefined();
+      expect(after?.token).not.toBe(before.token);
+      expect(canEdit(after!)).toBe(true);
+    }
+    expect(c?.problem).toEqual(moved.problem);
+  });
+
+  it("adds to the drafts the target PR already has", async () => {
+    const mine = general("already here");
+    const { state, storage } = setup([general("carried")], [mine]);
+    await storage.load(TO);
+    await carryDrafts(storage, FROM, TO, "5");
+    const list = parseDrafts(state.draftLists.get(`us-east-1/${TO}`));
+    expect(list.map((d) => d.content)).toEqual(["already here", "carried"]);
+  });
+
+  it("writes nothing when the old PR has no drafts", async () => {
+    const state = fakeState();
+    const update = vi.spyOn(state.drafts, "update");
+    expect(await carryDrafts(draftStorage(state.drafts, "us-east-1"), FROM, TO, "5")).toEqual({
+      carried: 0,
+      replies: 0,
+    });
+    expect(update).not.toHaveBeenCalled();
+  });
+});
+
+describe("describeCarried", () => {
+  it("says how many drafts moved, and how many replies became general comments", () => {
+    expect(describeCarried({ carried: 1, replies: 0 }, "5", "8")).toBe(
+      "Moved 1 draft from #5 to #8.",
+    );
+    expect(describeCarried({ carried: 3, replies: 2 }, "5", "8")).toBe(
+      "Moved 3 drafts from #5 to #8. 2 replies to comments on #5 are now general comments quoting them.",
+    );
+    expect(describeCarried({ carried: 2, replies: 1 }, "5", "8")).toBe(
+      "Moved 2 drafts from #5 to #8. 1 reply to a comment on #5 is now a general comment quoting it.",
+    );
   });
 });

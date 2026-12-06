@@ -4,6 +4,7 @@ import type { Git } from "../git/git.js";
 import type { Config } from "../state/config.js";
 import type { RepoContext } from "./context.js";
 import { UserError } from "./errors.js";
+import { issueBranch } from "./issues.js";
 import {
   concurrency as concurrencyOf,
   listPullRequests,
@@ -23,6 +24,8 @@ export interface BranchRow {
   readonly state: BranchState;
   /** The open PR, or for a merged branch the PR that merged it. */
   readonly pr?: { readonly id: string; readonly title: string };
+  /** An open PR whose destination is this branch; such a branch cannot be deleted. */
+  readonly target?: { readonly id: string; readonly title: string };
   /** Approval rules of the open PR. */
   readonly rules?: RuleEvaluation;
   /** Against the default branch; clone only. */
@@ -77,6 +80,7 @@ export async function loadBranchTable(deps: BranchDeps): Promise<BranchTable> {
       ? undefined
       : closed.find((pr) => pr.isMerged && pr.sourceBranch === b.name && pr.sourceCommit === b.tip);
     const pr = openPr ?? merged;
+    const target = open.find((p) => p.destinationBranch === b.name);
     const [rules, counts] = await Promise.all([
       openPr ? api.evaluateApprovalRules(openPr) : undefined,
       ctx.clone && defaultBranch && !isDefault
@@ -92,6 +96,7 @@ export async function loadBranchTable(deps: BranchDeps): Promise<BranchTable> {
       tip: b.tip,
       state: openPr ? "open" : merged ? "merged" : "none",
       ...(pr ? { pr: { id: pr.id, title: pr.title } } : {}),
+      ...(target ? { target: { id: target.id, title: target.title } } : {}),
       ...(rules ? { rules } : {}),
       ...counts,
       ...(b.lastCommit ? { lastCommit: b.lastCommit } : {}),
@@ -128,13 +133,20 @@ async function listBranches(deps: BranchDeps, concurrency: number): Promise<Bran
 }
 
 /** Deletes the branch on CodeCommit only; local branches are left alone (spec: 操作). */
+/** Why the table's d refuses the row as listed, before asking; undefined when it may ask. */
+export function deleteRefusal(row: BranchRow, config: Config): string | undefined {
+  if (row.isDefault) return `${row.name} is the default branch.`;
+  if (row.name === issueBranch(config)) return issueBranchError(row.name);
+  if (row.state === "open") return `${row.name} has an open pull request (#${row.pr?.id}).`;
+  if (row.target) return destinationError(row.name, row.target.id);
+  return undefined;
+}
+
 export async function deleteRemoteBranch(row: BranchRow, deps: BranchDeps): Promise<void> {
-  if (row.isDefault) throw new UserError(`${row.name} is the default branch.`);
-  if (row.state === "open") {
-    throw new UserError(`${row.name} has an open pull request (#${row.pr?.id}).`);
-  }
+  const refused = deleteRefusal(row, deps.config);
+  if (refused) throw new UserError(refused);
   // The row can be minutes old: re-read the branch so the delete never drops
-  // commits pushed since, or the source of a PR opened since.
+  // commits pushed since, or either end of a PR opened since.
   const { api, ctx } = deps;
   const tip = await api.branchCommit(ctx.repository, row.name);
   if (tip === undefined) throw new UserError(`${row.name} no longer exists on CodeCommit.`);
@@ -163,6 +175,7 @@ export async function deleteBranchByName(
   ]);
   if (tip === undefined) throw new UserError(`${ctx.repository} has no branch named ${name}.`);
   if (name === defaultBranch) throw new UserError(`${name} is the default branch.`);
+  if (name === issueBranch(deps.config)) throw new UserError(issueBranchError(name));
   await refuseOpen(name, deps);
   if (deps.confirm) {
     const question = `Delete ${name} (${tip.slice(0, 7)}) on CodeCommit?`;
@@ -183,10 +196,16 @@ export async function deleteBranchByName(
   return { tip };
 }
 
+/** Deleting it drops every issue; lazycc leaves that to a deliberate git push. */
+const issueBranchError = (name: string) =>
+  `${name} holds this repository's issues (ADR 0011). Delete it with git push origin --delete ${name} if you mean to drop them.`;
+
 async function refuseOpen(name: string, deps: BranchDeps): Promise<void> {
   const open = await listPullRequests({ state: "OPEN", limit: OPEN_SCAN_LIMIT }, deps);
   const pr = open.find((p) => p.sourceBranch === name);
   if (pr) throw new UserError(`${name} has an open pull request (#${pr.id}).`);
+  const into = open.find((p) => p.destinationBranch === name);
+  if (into) throw new UserError(destinationError(name, into.id));
 }
 
 async function deleteAndDrop(name: string, deps: BranchDeps): Promise<void> {
@@ -200,6 +219,9 @@ async function deleteAndDrop(name: string, deps: BranchDeps): Promise<void> {
   }
 }
 
+const destinationError = (branch: string, id: string): string =>
+  `${branch} is the destination of an open pull request (#${id}).`;
+
 export function branchConsoleUrl(region: string, repository: string, branch: string): string {
   const path = branch.split("/").map(encodeURIComponent).join("/");
   return repositoryConsoleUrl(region, repository, `browse/refs/heads/${path}`);
@@ -210,6 +232,11 @@ export const STATE_LABEL: Record<BranchState, string> = {
   merged: "merged",
   none: "-",
 };
+
+/** Marks a branch an open PR merges into; the default branch goes without, as every PR targets it. */
+export function targetLabel(row: BranchRow): string {
+  return row.target && !row.isDefault ? `target of #${row.target.id}` : "";
+}
 
 /** The approval rules of a row's PR in a few characters, "" when it has none. */
 export function rulesSummary(rules: RuleEvaluation | undefined): string {
@@ -226,6 +253,7 @@ export interface BranchActions {
   /** `fetch` first runs `git fetch --prune origin` inside a clone (Ctrl+r). */
   load(opts: { readonly fetch: boolean }): Promise<BranchTable>;
   deleteBranch(row: BranchRow): Promise<void>;
+  refusal(row: BranchRow): string | undefined;
   /** `git switch`; inside a clone only. */
   readonly switchBranch?: (row: BranchRow) => Promise<void>;
   consoleUrl(branch: string): string;
@@ -240,6 +268,7 @@ export function branchActions(deps: BranchDeps, region: string): BranchActions {
       return loadBranchTable(deps);
     },
     deleteBranch: (row) => deleteRemoteBranch(row, deps),
+    refusal: (row) => deleteRefusal(row, deps.config),
     ...(ctx.clone
       ? {
           async switchBranch(row: BranchRow) {

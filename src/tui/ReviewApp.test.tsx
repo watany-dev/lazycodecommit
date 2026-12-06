@@ -8,7 +8,9 @@ vi.mock("ink", async (importOriginal) => ({
   useApp: () => ({ exit }),
 }));
 
+import { draftStorage, newDraft } from "../core/commentDrafts.js";
 import type { ReviewService } from "../core/review.js";
+import { fakeState } from "../testing/fakes.js";
 import { App } from "./ReviewApp.js";
 
 const service = {
@@ -20,6 +22,7 @@ const service = {
   getBlobContent: vi.fn(),
   getComments: vi.fn(),
   getCommitsForPR: vi.fn(),
+  getLastActivityDate: vi.fn(),
   getMergeConflicts: vi.fn(),
   getPullRequestActivity: vi.fn(),
   getPullRequestDetail: vi.fn(),
@@ -44,6 +47,7 @@ const {
   getBlobContent,
   getComments,
   getCommitsForPR,
+  getLastActivityDate,
   getMergeConflicts,
   getPullRequestActivity,
   getPullRequestDetail,
@@ -2962,6 +2966,18 @@ describe("App", () => {
     });
     const closedDetail = detail("42", { pullRequestStatus: "CLOSED" });
     const reopen = vi.fn();
+    const openedAt = new Date("2026-12-01T10:00:00Z");
+    const result = (kind: "reopened" | "exists", id: string, authorArn?: string) => ({
+      kind,
+      pr: {
+        id,
+        title: kind === "exists" ? "Again" : `PR ${id} title`,
+        sourceBranch: "topic",
+        destinationBranch: "main",
+        authorArn,
+        lastActivityDate: openedAt,
+      },
+    });
     const withReopen = { ...service, reopenPullRequest: reopen } as unknown as ReviewService;
 
     beforeEach(() => {
@@ -2972,7 +2988,7 @@ describe("App", () => {
     });
 
     it("offers to open a new PR from its branches, then shows that PR", async () => {
-      reopen.mockResolvedValue("43");
+      reopen.mockResolvedValue(result("reopened", "43"));
       const { lastFrame, stdin } = render(
         <App service={withReopen} repository="my-service" start={{ pullRequestId: "42" }} />,
       );
@@ -2993,7 +3009,7 @@ describe("App", () => {
     });
 
     it("reads the list again on the way back, which now holds the new PR", async () => {
-      reopen.mockResolvedValue("43");
+      reopen.mockResolvedValue(result("reopened", "43"));
       const summary = (pullRequestId: string) => ({
         pullRequestId,
         title: `PR ${pullRequestId} title`,
@@ -3020,9 +3036,7 @@ describe("App", () => {
     });
 
     it("shows why no PR was opened", async () => {
-      reopen.mockRejectedValue(
-        new Error("A pull request from topic into main is already open: #7 Again"),
-      );
+      reopen.mockResolvedValue(result("exists", "7"));
       const { lastFrame, stdin } = render(
         <App service={withReopen} repository="my-service" start={{ pullRequestId: "42" }} />,
       );
@@ -3031,6 +3045,101 @@ describe("App", () => {
       await vi.waitFor(() => expect(lastFrame()).toContain("Open a new one"));
       stdin.write("y");
       await vi.waitFor(() => expect(lastFrame()).toContain("already open: #7 Again"));
+    });
+
+    describe("drafts and the read mark of the closed PR (#131)", () => {
+      const author = "arn:aws:iam::111122223333:user/a";
+      const OLD = "us-east-1/111122223333/42";
+      const withDrafts = () => {
+        const state = fakeState();
+        const tip = { beforeCommitId: "d", afterCommitId: "s" };
+        state.draftLists.set(
+          OLD,
+          JSON.parse(JSON.stringify([newDraft("Looks good.", { kind: "general" }, tip)])),
+        );
+        return state;
+      };
+      beforeEach(() => {
+        vi.mocked(getPullRequestDetail).mockImplementation(async (id: string) =>
+          detail(id, { pullRequestStatus: id === "42" ? "CLOSED" : "OPEN", authorArn: author }),
+        );
+      });
+
+      it("moves them to the new PR, says so, and moves the read mark", async () => {
+        const state = withDrafts();
+        const markSeen = vi.fn();
+        reopen.mockResolvedValue(result("reopened", "43", author));
+        const drafts = draftStorage(state.drafts, "us-east-1");
+        const { lastFrame, stdin } = render(
+          <App
+            service={{ ...withReopen, drafts, markSeen }}
+            repository="my-service"
+            start={{ pullRequestId: "42" }}
+          />,
+        );
+        await vi.waitFor(() => expect(lastFrame()).toContain("Drafts: 1 (D)"));
+        stdin.write("x");
+        await vi.waitFor(() => expect(lastFrame()).toContain("Open a new one"));
+        stdin.write("y");
+        await vi.waitFor(() => expect(lastFrame()).toContain("PR 43 title"));
+        await vi.waitFor(() => expect(lastFrame()).toContain("Moved 1 draft from #42 to #43."));
+        expect(lastFrame()).toContain("Drafts: 1 (D)");
+        expect(state.draftLists.has(OLD)).toBe(false);
+        expect(state.draftLists.get("us-east-1/111122223333/43")).toHaveLength(1);
+        expect(markSeen).toHaveBeenCalledWith({ id: "43", authorArn: author }, openedAt, {
+          id: "42",
+          authorArn: author,
+        });
+      });
+
+      it("moves them to the PR already open, and leaves none behind on the screen", async () => {
+        const state = withDrafts();
+        const markSeen = vi.fn();
+        reopen.mockResolvedValue(result("exists", "7", author));
+        const drafts = draftStorage(state.drafts, "us-east-1");
+        const { lastFrame, stdin } = render(
+          <App
+            service={{ ...withReopen, drafts, markSeen }}
+            repository="my-service"
+            start={{ pullRequestId: "42" }}
+          />,
+        );
+        await vi.waitFor(() => expect(lastFrame()).toContain("Drafts: 1 (D)"));
+        stdin.write("x");
+        await vi.waitFor(() => expect(lastFrame()).toContain("Open a new one"));
+        stdin.write("y");
+        await vi.waitFor(() =>
+          expect(lastFrame()).toContain("already open: #7 Again. Moved 1 draft from #42 to #7."),
+        );
+        expect(state.draftLists.has(OLD)).toBe(false);
+        expect(state.draftLists.get("us-east-1/111122223333/7")).toHaveLength(1);
+        await vi.waitFor(() => expect(lastFrame()).not.toContain("Drafts: 1"));
+        expect(markSeen).not.toHaveBeenCalledWith(expect.objectContaining({ id: "7" }), openedAt);
+      });
+
+      it("still opens the new PR, saying the drafts stayed, when they cannot be moved", async () => {
+        const state = withDrafts();
+        state.drafts.update = async () => {
+          throw new Error("EACCES: permission denied");
+        };
+        reopen.mockResolvedValue(result("reopened", "43", author));
+        const drafts = draftStorage(state.drafts, "us-east-1");
+        const { lastFrame, stdin } = render(
+          <App
+            service={{ ...withReopen, drafts }}
+            repository="my-service"
+            start={{ pullRequestId: "42" }}
+          />,
+        );
+        await vi.waitFor(() => expect(lastFrame()).toContain("x reopen"));
+        stdin.write("x");
+        await vi.waitFor(() => expect(lastFrame()).toContain("Open a new one"));
+        stdin.write("y");
+        await vi.waitFor(() => expect(lastFrame()).toContain("PR 43 title"));
+        await vi.waitFor(() =>
+          expect(lastFrame()).toContain("The drafts of #42 were not moved to #43"),
+        );
+      });
     });
 
     it("does nothing on a merged PR", async () => {
@@ -5987,12 +6096,14 @@ describe("App", () => {
     expect(exit).not.toHaveBeenCalled();
   });
 
-  it("marks the PR read when it opens and again when it is left", async () => {
+  it("marks the PR read up to its lastActivityDate as loaded, and not again when left", async () => {
+    const loadedAt = new Date("2026-12-01T10:00:00Z");
     vi.mocked(getPullRequestDetail).mockResolvedValue({
       pullRequest: {
         pullRequestId: "42",
         title: "fix: login",
         authorArn: "arn:aws:iam::111122223333:user/a",
+        lastActivityDate: loadedAt,
         pullRequestTargets: [],
       },
       differences: [],
@@ -6010,14 +6121,208 @@ describe("App", () => {
     );
     await vi.waitFor(() => expect(lastFrame()).toContain("PR #42"));
     // With the author, whose ARN names the account: PR ids repeat across accounts.
-    expect(markSeen).toHaveBeenCalledWith({
-      id: "42",
-      authorArn: "arn:aws:iam::111122223333:user/a",
-    });
+    expect(markSeen).toHaveBeenCalledWith(
+      { id: "42", authorArn: "arn:aws:iam::111122223333:user/a" },
+      loadedAt,
+    );
     stdin.write("\u001B");
     await vi.waitFor(() => expect(onExit).toHaveBeenCalled());
     unmount();
-    expect(markSeen).toHaveBeenCalledTimes(2);
+    // Leaving must not mark what arrived while the screen was open (#127).
+    expect(markSeen).toHaveBeenCalledTimes(1);
+  });
+
+  const commentable = (lastActivityDate: Date) => ({
+    pullRequest: {
+      pullRequestId: "42",
+      title: "fix: login",
+      authorArn: "arn:aws:iam::111122223333:user/a",
+      revisionId: "rev-1",
+      lastActivityDate,
+      pullRequestTargets: [{ destinationCommit: "def456", sourceCommit: "abc123" }],
+    },
+    differences: [],
+    commentThreads: [],
+  });
+
+  it("after the user's own approval, marks the PR read up to its lastActivityDate read back", async () => {
+    vi.mocked(getPullRequestDetail).mockResolvedValue(
+      commentable(new Date("2026-12-01T10:00:00Z")) as any,
+    );
+    vi.mocked(getApprovalStates).mockResolvedValue([]);
+    vi.mocked(updateApprovalState).mockResolvedValue(undefined);
+    const after = new Date("2026-12-01T10:05:00Z");
+    vi.mocked(getLastActivityDate)
+      .mockResolvedValueOnce(new Date("2026-12-01T10:00:00Z"))
+      .mockResolvedValueOnce(after);
+    const markSeen = vi.fn();
+    const { lastFrame, stdin } = render(
+      <App
+        service={{ ...svc, markSeen }}
+        repository="my-service"
+        start={{ pullRequestId: "42" }}
+      />,
+    );
+    await vi.waitFor(() => expect(lastFrame()).toContain("PR #42"));
+    await press(stdin, "a");
+    await vi.waitFor(() => expect(lastFrame()).toContain("Approve this pull request?"));
+    await press(stdin, "y");
+    await vi.waitFor(() =>
+      expect(markSeen).toHaveBeenLastCalledWith(
+        { id: "42", authorArn: "arn:aws:iam::111122223333:user/a" },
+        after,
+      ),
+    );
+    expect(getLastActivityDate).toHaveBeenCalledWith("42");
+  });
+
+  it("after the user's own close, marks the PR read up to its lastActivityDate read back (#131)", async () => {
+    vi.mocked(getPullRequestDetail).mockResolvedValue(
+      commentable(new Date("2026-12-01T10:00:00Z")) as any,
+    );
+    vi.mocked(closePullRequest).mockResolvedValue({} as any);
+    const after = new Date("2026-12-01T10:05:00Z");
+    vi.mocked(getLastActivityDate)
+      .mockResolvedValueOnce(new Date("2026-12-01T10:00:00Z"))
+      .mockResolvedValueOnce(after);
+    const markSeen = vi.fn();
+    const onExit = vi.fn();
+    const { lastFrame, stdin } = render(
+      <App
+        service={{ ...svc, markSeen }}
+        repository="my-service"
+        start={{ pullRequestId: "42" }}
+        onExit={onExit}
+      />,
+    );
+    await vi.waitFor(() => expect(lastFrame()).toContain("PR #42"));
+    await press(stdin, "x");
+    await vi.waitFor(() => expect(lastFrame()).toContain("(Enter/y, Esc/n)"));
+    await press(stdin, "y");
+    await vi.waitFor(() =>
+      expect(markSeen).toHaveBeenLastCalledWith(
+        { id: "42", authorArn: "arn:aws:iam::111122223333:user/a" },
+        after,
+      ),
+    );
+    expect(onExit).toHaveBeenCalled();
+  });
+
+  it("after the user's own comment, marks the PR read up to its lastActivityDate read back", async () => {
+    vi.mocked(getPullRequestDetail).mockResolvedValue(
+      commentable(new Date("2026-12-01T10:00:00Z")) as any,
+    );
+    vi.mocked(getComments).mockResolvedValue([]);
+    vi.mocked(postComment).mockResolvedValue({ commentId: "c1" } as any);
+    const after = new Date("2026-12-01T10:05:00Z");
+    vi.mocked(getLastActivityDate)
+      .mockResolvedValueOnce(new Date("2026-12-01T10:00:00Z"))
+      .mockResolvedValueOnce(after);
+    const markSeen = vi.fn();
+    const { lastFrame, stdin } = render(
+      <App
+        service={{ ...svc, markSeen }}
+        repository="my-service"
+        start={{ pullRequestId: "42" }}
+      />,
+    );
+    await vi.waitFor(() => expect(lastFrame()).toContain("PR #42"));
+    await press(stdin, "c");
+    await vi.waitFor(() => expect(lastFrame()).toContain("New Comment:"));
+    stdin.write("Looks good!");
+    await settle();
+    await press(stdin, "\r");
+    await vi.waitFor(() => expect(markSeen).toHaveBeenLastCalledWith(expect.anything(), after));
+  });
+
+  it("leaves a comment by someone else, posted while the screen is open, unread after the user's own comment", async () => {
+    vi.mocked(getPullRequestDetail).mockResolvedValue(
+      commentable(new Date("2026-12-01T10:00:00Z")) as any,
+    );
+    vi.mocked(getComments).mockResolvedValue([]);
+    vi.mocked(postComment).mockResolvedValue({ commentId: "c1" } as any);
+    // Someone else commented at 10:02, after the screen loaded; the user's own comment is at 10:05.
+    vi.mocked(getLastActivityDate)
+      .mockResolvedValueOnce(new Date("2026-12-01T10:02:00Z"))
+      .mockResolvedValueOnce(new Date("2026-12-01T10:05:00Z"));
+    const markSeen = vi.fn();
+    const { lastFrame, stdin } = render(
+      <App
+        service={{ ...svc, markSeen }}
+        repository="my-service"
+        start={{ pullRequestId: "42" }}
+      />,
+    );
+    await vi.waitFor(() => expect(lastFrame()).toContain("PR #42"));
+    await press(stdin, "c");
+    await vi.waitFor(() => expect(lastFrame()).toContain("New Comment:"));
+    stdin.write("Looks good!");
+    await settle();
+    await press(stdin, "\r");
+    await vi.waitFor(() => expect(postComment).toHaveBeenCalled());
+    await settle();
+    expect(markSeen).toHaveBeenCalledTimes(1);
+    expect(getLastActivityDate).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks again after a second write of the user's own", async () => {
+    vi.mocked(getPullRequestDetail).mockResolvedValue(
+      commentable(new Date("2026-12-01T10:00:00Z")) as any,
+    );
+    vi.mocked(getComments).mockResolvedValue([]);
+    vi.mocked(postComment).mockResolvedValue({ commentId: "c1" } as any);
+    const [first, second] = [new Date("2026-12-01T10:05:00Z"), new Date("2026-12-01T10:06:00Z")];
+    vi.mocked(getLastActivityDate)
+      .mockResolvedValueOnce(new Date("2026-12-01T10:00:00Z"))
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(second);
+    const markSeen = vi.fn();
+    const { lastFrame, stdin } = render(
+      <App
+        service={{ ...svc, markSeen }}
+        repository="my-service"
+        start={{ pullRequestId: "42" }}
+      />,
+    );
+    await vi.waitFor(() => expect(lastFrame()).toContain("PR #42"));
+    for (const expected of [first, second]) {
+      await press(stdin, "c");
+      await vi.waitFor(() => expect(lastFrame()).toContain("New Comment:"));
+      stdin.write("more");
+      await settle();
+      await press(stdin, "\r");
+      await vi.waitFor(() =>
+        expect(markSeen).toHaveBeenLastCalledWith(expect.anything(), expected),
+      );
+    }
+  });
+
+  it("keeps the screen working when the read-back after an action fails", async () => {
+    vi.mocked(getPullRequestDetail).mockResolvedValue(
+      commentable(new Date("2026-12-01T10:00:00Z")) as any,
+    );
+    vi.mocked(getApprovalStates).mockResolvedValue([]);
+    vi.mocked(updateApprovalState).mockResolvedValue(undefined);
+    vi.mocked(getLastActivityDate)
+      .mockResolvedValueOnce(new Date("2026-12-01T10:00:00Z"))
+      .mockRejectedValueOnce(new Error("throttled"));
+    const markSeen = vi.fn();
+    const { lastFrame, stdin } = render(
+      <App
+        service={{ ...svc, markSeen }}
+        repository="my-service"
+        start={{ pullRequestId: "42" }}
+      />,
+    );
+    await vi.waitFor(() => expect(lastFrame()).toContain("PR #42"));
+    await press(stdin, "a");
+    await vi.waitFor(() => expect(lastFrame()).toContain("Approve this pull request?"));
+    await press(stdin, "y");
+    await vi.waitFor(() => expect(getLastActivityDate).toHaveBeenCalled());
+    await settle();
+    expect(markSeen).toHaveBeenCalledTimes(1);
+    expect(lastFrame()).not.toContain("throttled");
   });
 
   it("marks the PR being opened, not the one opened before it", async () => {
@@ -6042,7 +6347,12 @@ describe("App", () => {
     vi.mocked(getPullRequestDetail).mockImplementation(
       async (id: string) =>
         ({
-          pullRequest: { pullRequestId: id, title: `pr ${id}`, pullRequestTargets: [] },
+          pullRequest: {
+            pullRequestId: id,
+            title: `pr ${id}`,
+            lastActivityDate: new Date("2026-12-01T10:00:00Z"),
+            pullRequestTargets: [],
+          },
           differences: [],
           commentThreads: [],
         }) as any,
@@ -6059,7 +6369,7 @@ describe("App", () => {
     await settle();
     await press(stdin, "j", "\r");
     await vi.waitFor(() => expect(lastFrame()).toContain("PR #2"));
-    expect(markSeen.mock.calls.map(([pr]) => pr.id)).toEqual(["1", "1", "2"]);
+    expect(markSeen.mock.calls.map(([pr]) => pr.id)).toEqual(["1", "2"]);
   });
 });
 

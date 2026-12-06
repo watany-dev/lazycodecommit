@@ -1,6 +1,6 @@
 import type { PullRequest, RuleEvaluation } from "../aws/codecommit.js";
 import type { CommentThread } from "../aws/review.js";
-import { type BranchTable, rulesSummary, STATE_LABEL } from "../core/branch.js";
+import { type BranchTable, rulesSummary, STATE_LABEL, targetLabel } from "../core/branch.js";
 import { CHECK_MARK, type Checks, noRun } from "../core/checks.js";
 import type { CommentDraft } from "../core/commentDrafts.js";
 import type { Inbox, InboxItem } from "../core/inbox.js";
@@ -79,7 +79,7 @@ export function branchLines(table: BranchTable): string[] {
       STATE_LABEL[r.state],
       r.ahead === undefined ? "" : `↑${r.ahead} ↓${r.behind}`,
       r.lastCommit ? `${date(r.lastCommit.date)} ${printable(r.lastCommit.author)}` : "",
-      [r.pr ? `#${r.pr.id} ${printable(r.pr.title)}` : "", rulesSummary(r.rules)]
+      [r.pr ? `#${r.pr.id} ${printable(r.pr.title)}` : "", rulesSummary(r.rules), targetLabel(r)]
         .filter(Boolean)
         .join("  "),
     ]),
@@ -96,6 +96,7 @@ export function branchJson(table: BranchTable) {
       state: r.state,
       tip: r.tip,
       pullRequest: r.pr ?? null,
+      target: r.target ?? null,
       approvalRules: r.rules ?? null,
       ahead: r.ahead ?? null,
       behind: r.behind ?? null,

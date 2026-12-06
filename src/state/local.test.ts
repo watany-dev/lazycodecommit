@@ -131,6 +131,23 @@ describe("seen across accounts", () => {
   });
 });
 
+describe("markSeen replacing another PR", () => {
+  it("removes the other PR's marks, legacy key included (a reopen)", async () => {
+    await put(
+      "seen.json",
+      '{"us-east-1/5": "2026-10-01T00:00:00Z", "us-east-1/111111111111/5": "2026-10-02T00:00:00Z", "us-east-1/9": "2026-10-03T00:00:00Z"}',
+    );
+    const s = state();
+    const old = { id: "5", authorArn: "arn:aws:iam::111111111111:user/a" };
+    const pr = { id: "8", authorArn: "arn:aws:iam::111111111111:user/a" };
+    await markSeen(s, "us-east-1", pr, new Date("2026-11-01T00:00:00Z"), old);
+    expect(Object.fromEntries(await s.seen.all())).toEqual({
+      "us-east-1/9": new Date("2026-10-03T00:00:00Z"),
+      "us-east-1/111111111111/8": new Date("2026-11-01T00:00:00Z"),
+    });
+  });
+});
+
 describe("cache", () => {
   it("keeps sections apart", async () => {
     const s = state();

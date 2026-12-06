@@ -167,7 +167,6 @@ describe("screens, for any terminal size and titles", () => {
             details: async (item) => item,
             save: async () => {},
             unreadMarker: async () => (i) => i,
-            markSeen: () => {},
             listRepositories: async () => [...inbox.repositories],
             toggleWatch: async () => inbox.repositories,
             consoleUrl: (pr) => `https://console/${pr.repository}/${pr.id}`,

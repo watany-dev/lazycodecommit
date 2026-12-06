@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { version } from "../../package.json" with { type: "json" };
 import type { CiApi, CiRun } from "../aws/ci.js";
-import type { CodeCommitApi } from "../aws/codecommit.js";
+import type { CodeCommitApi, PullRequest } from "../aws/codecommit.js";
 import type { CommentThread, ReviewApi } from "../aws/review.js";
 import { newDraft } from "../core/commentDrafts.js";
 import type { Git } from "../git/git.js";
 import { GitError } from "../git/git.js";
 import { type Config, ConfigError } from "../state/config.js";
 import {
+  type FakeApi,
+  type FakeReviewApi,
   type FakeState,
   fakeApi,
   fakeGit,
@@ -1352,6 +1354,178 @@ describe("pr approve", () => {
   });
 });
 
+describe("unread after the user's own write (#127)", () => {
+  const before = new Date("2026-12-01T10:00:00Z");
+  const after = new Date("2026-12-01T10:05:00Z");
+  const KEY = "ap-northeast-1/123456789012/6";
+  /**
+   * A PR whose lastActivityDate moves with each write, as CodeCommit's does:
+   * writes through `review` (replies, edits, drafts) count too.
+   */
+  function movingApi(overrides: Partial<CodeCommitApi> = {}, review?: FakeReviewApi) {
+    const pr = pullRequest({
+      id: "6",
+      title: "Old",
+      description: "Body",
+      lastActivityDate: before,
+    });
+    const written = () => a.writes.length + (review?.writes.length ?? 0) > 0;
+    const a: FakeApi = fakeApi([pr], {
+      getPullRequests: async () => [written() ? { ...pr, lastActivityDate: after } : pr],
+      ...overrides,
+    });
+    return a;
+  }
+  const general = newDraft(
+    "Looks good.",
+    { kind: "general" },
+    { beforeCommitId: "d1", afterCommitId: "s1" },
+  );
+
+  it.each([
+    ["pr comment", ["pr", "comment", "6", "-b", "LGTM"]],
+    ["pr comment --reply-to", ["pr", "comment", "6", "--reply-to", "k1", "-b", "Yes"]],
+    ["pr comment --edit", ["pr", "comment", "6", "--edit", "k2", "-b", "Fixed"]],
+    ["pr comment --delete", ["pr", "comment", "6", "--delete", "k2", "--yes"]],
+    ["pr drafts --submit", ["pr", "drafts", "6", "--submit"]],
+    ["pr edit -t", ["pr", "edit", "6", "-t", "New"]],
+    ["pr edit -b", ["pr", "edit", "6", "-b", "New body"]],
+    ["pr approve", ["pr", "approve", "6"]],
+    ["pr approve --revoke", ["pr", "approve", "6", "--revoke"]],
+    ["pr close", ["pr", "close", "6"]],
+  ])("%s marks the read PR read up to its lastActivityDate read back", async (_name, args) => {
+    const state = fakeState();
+    state.seenAt.set(KEY, before);
+    state.draftLists.set(KEY, JSON.parse(JSON.stringify([general])));
+    const review = fakeReviewApi(commentsOf6(), detail("s1"));
+    const r = await cli(args, { api: movingApi({}, review), review, state });
+    expect(r.code).toBe(0);
+    expect(state.seenAt.get(KEY)).toEqual(after);
+  });
+
+  it.each([
+    ["pr edit with nothing changed", ["pr", "edit", "6", "-t", "Old"]],
+    ["pr drafts --submit with nothing posted", ["pr", "drafts", "6", "--submit"]],
+  ])("%s reads nothing back and marks nothing", async (_name, args) => {
+    const state = fakeState();
+    state.seenAt.set(KEY, before);
+    let reads = 0;
+    const api = movingApi({
+      getPullRequests: async () => {
+        reads++;
+        return [pullRequest({ id: "6", title: "Old", lastActivityDate: before })];
+      },
+    });
+    const r = await cli(args, { api, review: fakeReviewApi([], detail("s1")), state });
+    expect(r.code).toBe(0);
+    expect(reads).toBe(1);
+    expect(state.seenAt.get(KEY)).toEqual(before);
+  });
+
+  it.each([
+    ["pr comment --reply-to", ["pr", "comment", "6", "--reply-to", "k1", "-b", "Yes"]],
+    ["pr drafts --submit", ["pr", "drafts", "6", "--submit"]],
+    ["pr edit", ["pr", "edit", "6", "-t", "New"]],
+  ])("%s leaves someone else's unread activity unread", async (_name, args) => {
+    const state = fakeState();
+    const earlier = new Date("2026-12-01T09:00:00Z");
+    state.seenAt.set(KEY, earlier);
+    state.draftLists.set(KEY, JSON.parse(JSON.stringify([general])));
+    const review = fakeReviewApi(commentsOf6(), detail("s1"));
+    const r = await cli(args, { api: movingApi({}, review), review, state });
+    expect(r.code).toBe(0);
+    expect(state.seenAt.get(KEY)).toEqual(earlier);
+  });
+
+  it.each([
+    ["pr comment", ["pr", "comment", "6"]],
+    ["pr edit", ["pr", "edit", "6"]],
+  ])("%s leaves a comment someone posts while the editor is open unread", async (_name, args) => {
+    const state = fakeState();
+    state.seenAt.set(KEY, before);
+    const during = new Date("2026-12-01T10:02:00Z");
+    let edited = false;
+    const pr = pullRequest({
+      id: "6",
+      title: "Old",
+      description: "Body",
+      lastActivityDate: before,
+    });
+    const a: FakeApi = fakeApi([pr], {
+      getPullRequests: async () => [
+        { ...pr, lastActivityDate: a.writes.length > 0 ? after : edited ? during : before },
+      ],
+    });
+    const edit = async (text: string) => {
+      edited = true;
+      return text.startsWith("Old") ? "New title\n\nBody\n" : "From the editor\n";
+    };
+    const r = await cli(args, { api: a, state, interactive: true, edit });
+    expect(r.code).toBe(0);
+    expect(state.seenAt.get(KEY)).toEqual(before);
+  });
+
+  it("leaves someone else's unread activity unread", async () => {
+    const state = fakeState();
+    state.seenAt.set(KEY, new Date("2026-12-01T09:00:00Z"));
+    await cli(["pr", "comment", "6", "-b", "LGTM"], { api: movingApi(), state });
+    expect(state.seenAt.get(KEY)).toEqual(new Date("2026-12-01T09:00:00Z"));
+  });
+
+  it("marks one's own PR never opened, with nothing on it since it was created", async () => {
+    const state = fakeState();
+    const mine = pullRequest({
+      id: "6",
+      authorArn: "arn:aws:iam::123456789012:user/me",
+      creationDate: before,
+      lastActivityDate: before,
+    });
+    const a: FakeApi = fakeApi([mine], {
+      getPullRequests: async () => [
+        a.writes.length === 0 ? mine : pullRequest({ ...mine, lastActivityDate: after }),
+      ],
+    });
+    await cli(["pr", "comment", "6", "-b", "note"], { api: a, state });
+    expect(state.seenAt.get(KEY)).toEqual(after);
+  });
+
+  it("pr drafts --submit marks the PR read when saving fails after a draft was posted", async () => {
+    const state = fakeState();
+    state.seenAt.set(KEY, before);
+    state.draftLists.set(KEY, JSON.parse(JSON.stringify([general])));
+    const update = state.drafts.update;
+    let saves = 0;
+    state.drafts.update = async (k, change) => {
+      if (saves++ === 2) throw new Error("disk full");
+      return update(k, change);
+    };
+    const review = fakeReviewApi(commentsOf6(), detail("s1"));
+    const r = await cli(["pr", "drafts", "6", "--submit"], {
+      api: movingApi({}, review),
+      review,
+      state,
+    });
+    expect(review.writes).toHaveLength(1);
+    expect(r.code).toBe(1);
+    expect(state.seenAt.get(KEY)).toEqual(after);
+  });
+
+  it("still succeeds, unmarked, when the read-back fails", async () => {
+    const state = fakeState();
+    state.seenAt.set(KEY, before);
+    let reads = 0;
+    const a = movingApi({
+      getPullRequests: async (ids) => {
+        if (reads++ > 0) throw new Error("throttled");
+        return [pullRequest({ id: ids[0]!, lastActivityDate: before })];
+      },
+    });
+    const r = await cli(["pr", "comment", "6", "-b", "LGTM"], { api: a, state });
+    expect(r).toMatchObject({ code: 0, err: "" });
+    expect(state.seenAt.get(KEY)).toEqual(before);
+  });
+});
+
 const overrideBlocked = (overrides: Partial<CodeCommitApi> = {}) =>
   fakeApi([pullRequest({ id: "6" })], overrides);
 const overrideEvaluation = (overridden: boolean, notSatisfied: string[]) => ({
@@ -1582,6 +1756,101 @@ describe("pr reopen", () => {
     expect(api.created).toEqual([]);
   });
 
+  describe("drafts and the read mark of the closed PR (#131)", () => {
+    const OLD = "ap-northeast-1/123456789012/6";
+    const NEW = "ap-northeast-1/123456789012/42";
+    const closedAt = new Date("2026-11-02T00:00:00Z");
+    const openedAt = new Date("2026-12-01T10:00:00Z");
+    const tip = { beforeCommitId: "d1", afterCommitId: "s1" };
+    const drafts = () =>
+      JSON.parse(
+        JSON.stringify([
+          newDraft("Looks good.", { kind: "general" }, tip),
+          newDraft(
+            "Agreed",
+            { kind: "reply", inReplyTo: "k1", replyTo: { author: "bob", excerpt: "Rename?" } },
+            tip,
+          ),
+        ]),
+      );
+    const reopening = (more: PullRequest[] = []) => {
+      const a = fakeApi([closedPr, ...more]);
+      const create = a.createPullRequest;
+      return fakeApi([closedPr, ...more], {
+        createPullRequest: async (input) => ({
+          ...(await create(input)),
+          lastActivityDate: openedAt,
+        }),
+      });
+    };
+
+    it("moves the drafts to the new PR and says so", async () => {
+      const state = fakeState();
+      state.draftLists.set(OLD, drafts());
+      const r = await cli(["pr", "reopen", "6"], { api: reopening(), state });
+      expect(r.code).toBe(0);
+      expect(state.draftLists.has(OLD)).toBe(false);
+      expect(state.draftLists.get(NEW)).toHaveLength(2);
+      expect(r.err).toBe(
+        "lazycc: Moved 2 drafts from #6 to #42. 1 reply to a comment on #6 is now a general comment quoting it.",
+      );
+      const j = await cli(["pr", "reopen", "6", "--json"], {
+        api: reopening(),
+        state: fakeState(),
+      });
+      expect(j.err).toBe("");
+    });
+
+    it("marks the new PR read when the closed one was, and drops the old mark", async () => {
+      const state = fakeState();
+      state.seenAt.set(OLD, closedAt);
+      await cli(["pr", "reopen", "6"], { api: reopening(), state });
+      expect([...state.seenAt]).toEqual([[NEW, openedAt]]);
+    });
+
+    it("leaves the new PR unread when the closed one had unread activity", async () => {
+      const state = fakeState();
+      const earlier = new Date("2026-11-01T12:00:00Z");
+      state.seenAt.set(OLD, earlier);
+      await cli(["pr", "reopen", "6"], { api: reopening(), state });
+      expect([...state.seenAt]).toEqual([[NEW, earlier]]);
+    });
+
+    it("marks nothing when the closed PR was never read", async () => {
+      const state = fakeState();
+      await cli(["pr", "reopen", "6"], { api: reopening(), state });
+      expect(state.seenAt.size).toBe(0);
+    });
+
+    it("moves the drafts to the PR already open from the branches, and not the read mark", async () => {
+      const state = fakeState();
+      state.draftLists.set(OLD, drafts());
+      state.seenAt.set(OLD, closedAt);
+      const r = await cli(["pr", "reopen", "6"], {
+        api: reopening([pullRequest({ id: "7", title: "Again" })]),
+        state,
+      });
+      expect(r.code).toBe(1);
+      expect(state.draftLists.has(OLD)).toBe(false);
+      expect(state.draftLists.get("ap-northeast-1/123456789012/7")).toHaveLength(2);
+      expect(r.err).toContain("lazycc: Moved 2 drafts from #6 to #7.");
+      expect([...state.seenAt]).toEqual([[OLD, closedAt]]);
+    });
+
+    it("still reopens, and says the drafts stayed, when they cannot be moved", async () => {
+      const state = fakeState();
+      state.draftLists.set(OLD, drafts());
+      state.drafts.update = async () => {
+        throw new Error("EACCES: permission denied");
+      };
+      const r = await cli(["pr", "reopen", "6"], { api: reopening(), state });
+      expect(r.code).toBe(0);
+      expect(r.err).toBe(
+        "lazycc: The drafts of #6 were not moved to #42: EACCES: permission denied",
+      );
+    });
+  });
+
   it("needs an id", async () => {
     const r = await cli(["pr", "reopen"], { api: fakeApi([closedPr]) });
     expect(r).toMatchObject({ code: 2 });
@@ -1662,6 +1931,51 @@ describe("writes to a PR that is no longer open", () => {
     const a = fakeApi([pullRequest({ id: "6", status: "CLOSED", isMerged: true })]);
     expect((await cli(["pr", "comment", "6", "-b", "x"], { api: a })).code).toBe(0);
     expect(a.writes).toEqual(["comment 6 x"]);
+  });
+});
+
+const twoOpen = () =>
+  fakeApi([pullRequest({ id: "5", destinationBranch: "release" }), pullRequest({ id: "3" })]);
+
+describe("several open PRs from the current branch and no id", () => {
+  it.each([
+    [["pr", "comment", "-b", "x"]],
+    [["pr", "approve"]],
+    [["pr", "merge", "--ff"]],
+    [["pr", "close"]],
+    [["pr", "view"]],
+    [["pr", "status"]],
+  ])("%j refuses, lists the candidates and writes nothing", async (args) => {
+    const a = twoOpen();
+    const r = await cli(args, { api: a });
+    expect(r.code).toBe(2);
+    expect(r.out).toBe("");
+    expect(r.err.split("\n")[0]).toBe(
+      "lazycc: Several open pull requests from topic in demo: #5 (into release), #3 (into main). Pass a pull request id.",
+    );
+    expect(a.writes).toEqual([]);
+  });
+
+  it("lists the candidates as JSON with --json", async () => {
+    const a = twoOpen();
+    const r = await cli(["pr", "merge", "--ff", "--json"], { api: a });
+    expect(r.code).toBe(2);
+    expect(json(r.out)).toMatchObject({
+      ambiguous: true,
+      pullRequests: [
+        { id: "5", sourceBranch: "topic", destinationBranch: "release" },
+        { id: "3", sourceBranch: "topic", destinationBranch: "main" },
+      ],
+    });
+    expect(json(r.out).pullRequests[0].url).toContain("/pull-requests/5/details");
+    expect(r.err).toContain("Several open pull requests from topic in demo");
+    expect(a.writes).toEqual([]);
+  });
+
+  it("acts on the PR whose id is given", async () => {
+    const a = twoOpen();
+    expect((await cli(["pr", "merge", "3", "--ff"], { api: a })).code).toBe(0);
+    expect(a.writes).toEqual(["merge 3 fast-forward"]);
   });
 });
 
@@ -2095,6 +2409,10 @@ describe("branch delete", () => {
     ["main", "main is the default branch."],
     ["topic", "topic has an open pull request (#3)."],
     ["missing", "demo has no branch named missing."],
+    [
+      "issues",
+      "issues holds this repository's issues (ADR 0011). Delete it with git push origin --delete issues if you mean to drop them.",
+    ],
   ])("refuses %s before asking", async (name, message) => {
     const { api, deleted } = deleting();
     const r = await cli(["branch", "delete", name], { api, interactive: true });
@@ -2511,9 +2829,10 @@ describe("home", () => {
       state,
       api: fakeApi([pullRequest({ id: "3" })]),
     });
-    r.reviews[0]?.markSeen?.({ id: "3", authorArn: "arn:aws:iam::111122223333:user/a" });
+    const at = new Date("2026-12-01T10:00:00Z");
+    r.reviews[0]?.markSeen?.({ id: "3", authorArn: "arn:aws:iam::111122223333:user/a" }, at);
     await state.flush();
-    expect([...state.seenAt.keys()]).toEqual(["ap-northeast-1/111122223333/3"]);
+    expect([...state.seenAt]).toEqual([["ap-northeast-1/111122223333/3", at]]);
     const b = await cli(["branch"], { interactive: true });
     expect(b.tops[0]?.markSeen).toBeTypeOf("function");
   });
@@ -2534,6 +2853,6 @@ describe("home", () => {
       state: broken,
       api: fakeApi([pullRequest({ id: "3" })]),
     });
-    expect(() => r.reviews[0]?.markSeen?.({ id: "3" })).not.toThrow();
+    expect(() => r.reviews[0]?.markSeen?.({ id: "3" }, new Date())).not.toThrow();
   });
 });

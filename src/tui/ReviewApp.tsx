@@ -5,8 +5,10 @@ import { type BlobTexts, blobKey, fetchBlobTexts, streamBlobTexts } from "../cor
 import type { Checks } from "../core/checks.js";
 import {
   type CommentDraft,
+  carryDrafts,
   type DraftLocation,
   type DraftTarget,
+  describeCarried,
   draftKey,
   editDraft,
   newDraft,
@@ -15,6 +17,8 @@ import {
   type StoredDrafts,
   tipOf,
 } from "../core/commentDrafts.js";
+import { UserError } from "../core/errors.js";
+import { alreadyOpen } from "../core/pr.js";
 import {
   type CommentThread,
   type CommitInfo,
@@ -107,12 +111,16 @@ export function App({ service, repository, start, onExit }: AppProps) {
   const approvalAction = useAsyncAction(
     async (state: "APPROVE" | "REVOKE") => {
       if (!prDetail?.pullRequestId || !prDetail?.revisionId) return;
+      const before = await activityBefore(prDetail);
       await service.updateApprovalState({
         pullRequestId: prDetail.pullRequestId,
         revisionId: prDetail.revisionId,
         approvalState: state,
       });
-      await reloadApprovals(prDetail.pullRequestId, prDetail.revisionId);
+      await Promise.all([
+        reloadApprovals(prDetail.pullRequestId, prDetail.revisionId),
+        markOwnWrite(prDetail, before),
+      ]);
     },
     (err, state?: "APPROVE" | "REVOKE") =>
       formatErrorMessage(err, "approval", state === "APPROVE" ? "approve" : "revoke"),
@@ -159,6 +167,8 @@ export function App({ service, repository, start, onExit }: AppProps) {
   const [isPostingDrafts, setIsPostingDrafts] = useState(false);
   const [draftProgress, setDraftProgress] = useState<{ done: number; total: number } | null>(null);
   const [draftError, setDraftError] = useState<string | null>(null);
+  /** What a reopen did with the closed PR's drafts, shown on the PR they went to. */
+  const [draftsNotice, setDraftsNotice] = useState<string | null>(null);
 
   /**
    * Shows `next` and writes it to drafts.json, then shows what was saved, which
@@ -208,6 +218,7 @@ export function App({ service, repository, start, onExit }: AppProps) {
     setDrafts([]);
     setDraftsHidden(0);
     setDraftError(null);
+    setDraftsNotice(null);
     if (!service.drafts) return;
     try {
       const stored = await service.drafts.load(key);
@@ -224,6 +235,9 @@ export function App({ service, repository, start, onExit }: AppProps) {
     setIsPostingDrafts(true);
     setDraftError(null);
     let moved = false;
+    // A failure after the tip was read may follow a post of the user's own.
+    let mayHavePosted = false;
+    let before: number | undefined;
     try {
       const result = await postPullRequestDrafts({
         service,
@@ -232,12 +246,14 @@ export function App({ service, repository, start, onExit }: AppProps) {
         current: () => draftsRef.current,
         save: (list) => storeDrafts(key, list),
         progress: (done, total) => setDraftProgress({ done, total }),
-        onTip: (tip) => {
+        onTip: (tip, pr) => {
+          before = pr.lastActivityDate?.getTime();
           const old = tipOf(prDetail);
           moved =
             old?.afterCommitId !== tip.afterCommitId || old?.beforeCommitId !== tip.beforeCommitId;
         },
       });
+      mayHavePosted = result.posted > 0;
       const movedLeft = result.remaining.filter((d) => d.problem?.kind === "moved").length;
       if (result.stopped?.problem) {
         setDraftError(
@@ -249,35 +265,70 @@ export function App({ service, repository, start, onExit }: AppProps) {
         );
       }
     } catch (err) {
+      mayHavePosted = true;
       setDraftError(formatErrorMessage(err, "comment"));
     } finally {
       setIsPostingDrafts(false);
       setDraftProgress(null);
     }
     // New commits: show them, so moved drafts can be checked against the new diff.
-    if (moved) await loadPullRequestDetail(pullRequestId);
-    else await reloadComments(pullRequestId).catch(() => {});
+    const reload = moved
+      ? loadPullRequestDetail(pullRequestId)
+      : reloadComments(pullRequestId).catch(() => {});
+    await Promise.all([reload, mayHavePosted && markOwnWrite(prDetail, before)]);
   }
 
-  // Read when opened, and again when left, so the user's own comments or
-  // approval made here do not mark the PR unread.
+  // Read up to the activity as loaded, not up to now, and not again when left:
+  // what others do while the screen is open is not on it (spec: 未読).
   // While a detail loads, prDetail still holds the PR opened before.
   const openId = screen === "prs" || loading ? undefined : prDetail?.pullRequestId;
   // With the author: PR ids repeat across accounts, and the ARN names the account.
   const openAuthor = prDetail?.authorArn;
+  const loadedActivity = (prDetail?.lastActivityDate ?? prDetail?.creationDate)?.getTime();
+  /** How far this screen has marked the open PR read, as a time. */
+  const readUpToRef = useRef<number | undefined>(undefined);
   useEffect(() => {
     const markSeen = service.markSeen;
-    if (!openId || !markSeen) return;
-    const pr = { id: openId, authorArn: openAuthor };
-    markSeen(pr);
-    return () => markSeen(pr);
-  }, [openId, openAuthor, service]);
+    readUpToRef.current = loadedActivity;
+    if (!openId || !markSeen || loadedActivity === undefined) return;
+    markSeen({ id: openId, authorArn: openAuthor }, new Date(loadedActivity));
+  }, [openId, openAuthor, loadedActivity, service]);
+
+  // The mark only feeds home's unread marker: a failed read leaves the PR unread.
+  const lastActivity = (id: string) =>
+    service
+      .getLastActivityDate(id)
+      .then((at) => at?.getTime())
+      .catch(() => undefined);
+
+  /** The PR's lastActivityDate before a write of the user's own; none when no mark follows. */
+  async function activityBefore(pr: PullRequest): Promise<number | undefined> {
+    return service.markSeen && pr.pullRequestId ? lastActivity(pr.pullRequestId) : undefined;
+  }
+
+  /**
+   * The user's own write moves lastActivityDate too. When nothing happened
+   * between what the screen marked read and the write (`before`), marks the PR
+   * read up to the date read back right after it, so the PR does not come back
+   * unread. Otherwise someone else's activity is still unread, and stays so.
+   */
+  async function markOwnWrite(pr: PullRequest, before: number | undefined) {
+    const markSeen = service.markSeen;
+    const upTo = readUpToRef.current;
+    const id = pr.pullRequestId;
+    if (!markSeen || !id || before === undefined || upTo === undefined || before > upTo) return;
+    const at = await lastActivity(id);
+    if (at === undefined) return;
+    readUpToRef.current = Math.max(upTo, at);
+    markSeen({ id, authorArn: pr.authorArn }, new Date(at));
+  }
 
   /** A general comment, or an inline one at `location`. */
   const postCommentAction = useAsyncAction(
     async (content: string, location?: InlineLocation) => {
       const tip = tipOf(prDetail);
       if (!prDetail?.pullRequestId || !tip) return;
+      const before = await activityBefore(prDetail);
       await service.postComment({
         pullRequestId: prDetail.pullRequestId,
         repositoryName: selectedRepo,
@@ -285,7 +336,7 @@ export function App({ service, repository, start, onExit }: AppProps) {
         content,
         ...(location ? { location } : {}),
       });
-      await reloadComments(prDetail.pullRequestId);
+      await Promise.all([reloadComments(prDetail.pullRequestId), markOwnWrite(prDetail, before)]);
     },
     (err) => formatErrorMessage(err, "comment"),
   );
@@ -293,8 +344,9 @@ export function App({ service, repository, start, onExit }: AppProps) {
   const postReplyAction = useAsyncAction(
     async (inReplyTo: string, content: string) => {
       if (!prDetail?.pullRequestId) return;
+      const before = await activityBefore(prDetail);
       await service.postCommentReply({ inReplyTo, content });
-      await reloadComments(prDetail.pullRequestId);
+      await Promise.all([reloadComments(prDetail.pullRequestId), markOwnWrite(prDetail, before)]);
     },
     (err) => formatErrorMessage(err, "reply"),
   );
@@ -317,7 +369,11 @@ export function App({ service, repository, start, onExit }: AppProps) {
   const closePRAction = useAsyncAction(
     async () => {
       if (!prDetail?.pullRequestId) return;
+      const before = await activityBefore(prDetail);
       await service.closePullRequest({ pullRequestId: prDetail.pullRequestId });
+      // Marked so a reopen finds nothing unread on it but what others did (spec: 未読),
+      // before leaving: home reads the marks when it comes back.
+      await markOwnWrite(prDetail, before);
       leaveClosedPullRequest(prDetail.pullRequestId);
     },
     (err) => formatErrorMessage(err, "close"),
@@ -327,19 +383,50 @@ export function App({ service, repository, start, onExit }: AppProps) {
   const listStaleRef = useRef(false);
   const reopenAction = useAsyncAction(
     async () => {
-      if (!prDetail?.pullRequestId || !service.reopenPullRequest) return;
-      const id = await service.reopenPullRequest(prDetail.pullRequestId, selectedRepo);
+      const from = prDetail?.pullRequestId;
+      if (!from || !service.reopenPullRequest) return;
+      const { kind, pr } = await service.reopenPullRequest(from, selectedRepo);
+      const to = { pullRequestId: pr.id, authorArn: pr.authorArn };
+      const told = await carryReopenedDrafts(from, to);
+      if (kind === "exists") {
+        // The drafts left this PR: show it without them.
+        draftsForRef.current = null;
+        void loadDrafts(draftKey(prDetail));
+        throw new UserError(told ? `${alreadyOpen(pr)}. ${told}` : alreadyOpen(pr));
+      }
+      // Opening the new PR marks it read anyway; this drops the closed PR's mark.
+      service.markSeen?.({ id: pr.id, authorArn: pr.authorArn }, pr.lastActivityDate, {
+        id: from,
+        authorArn: prDetail.authorArn,
+      });
       listStaleRef.current = true;
-      await loadPullRequestDetail(id);
+      await loadPullRequestDetail(pr.id);
+      setDraftsNotice(told ?? null);
     },
     (err) => formatErrorMessage(err),
   );
 
+  /** spec: PR の再オープン. Moves the closed PR's drafts; answers what to tell the user. */
+  async function carryReopenedDrafts(
+    from: string,
+    to: { pullRequestId: string; authorArn: string },
+  ): Promise<string | undefined> {
+    if (!service.drafts) return undefined;
+    try {
+      const key = draftKey({ pullRequestId: from, authorArn: prDetail?.authorArn });
+      const carried = await carryDrafts(service.drafts, key, draftKey(to), from);
+      return carried.carried > 0 ? describeCarried(carried, from, to.pullRequestId) : undefined;
+    } catch (err) {
+      return `The drafts of #${from} were not moved to #${to.pullRequestId}: ${formatErrorMessage(err)}`;
+    }
+  }
+
   const updateCommentAction = useAsyncAction(
     async (commentId: string, content: string) => {
       if (!prDetail?.pullRequestId) return;
+      const before = await activityBefore(prDetail);
       await service.updateComment({ commentId, content });
-      await reloadComments(prDetail.pullRequestId);
+      await Promise.all([reloadComments(prDetail.pullRequestId), markOwnWrite(prDetail, before)]);
     },
     (err) => formatErrorMessage(err, "edit"),
   );
@@ -347,8 +434,9 @@ export function App({ service, repository, start, onExit }: AppProps) {
   const deleteCommentAction = useAsyncAction(
     async (commentId: string) => {
       if (!prDetail?.pullRequestId) return;
+      const before = await activityBefore(prDetail);
       await service.deleteComment({ commentId });
-      await reloadComments(prDetail.pullRequestId);
+      await Promise.all([reloadComments(prDetail.pullRequestId), markOwnWrite(prDetail, before)]);
     },
     (err) => formatErrorMessage(err, "delete"),
   );
@@ -876,6 +964,7 @@ export function App({ service, repository, start, onExit }: AppProps) {
             saveError: draftSaveError,
             setAside: draftsSetAside,
             hidden: draftsHidden,
+            notice: draftsNotice,
             add: addDraft,
             edit: (id, content) =>
               changeDrafts((list) => list.map((d) => (d.id === id ? editDraft(d, content) : d))),

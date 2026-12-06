@@ -102,6 +102,19 @@ describe("loadBranchTable in a clone", () => {
     expect(table.rows.find((r) => r.name === "more")).not.toHaveProperty("ahead");
   });
 
+  it("marks a branch that an open PR targets, besides its own state", async () => {
+    const api = fakeApi([
+      ...prs,
+      pullRequest({ id: "5", sourceBranch: "feature", destinationBranch: "done" }),
+      pullRequest({ id: "6", status: "CLOSED", sourceBranch: "x", destinationBranch: "more" }),
+    ]);
+    const table = await loadBranchTable(deps({ api, git }));
+    const row = (n: string) => table.rows.find((r) => r.name === n);
+    expect(row("done")).toMatchObject({ state: "merged", pr: { id: "2" }, target: { id: "5" } });
+    expect(row("main")).toMatchObject({ target: { id: "1" } });
+    expect(row("more")).not.toHaveProperty("target");
+  });
+
   it("scans the configured number of closed PRs", async () => {
     const listPullRequestIds = vi.fn(async () => [] as string[]);
     const d = {
@@ -128,7 +141,7 @@ describe("loadBranchTable outside a clone", () => {
     });
     const table = await loadBranchTable(deps({ api, ctx: OUTSIDE }));
     expect(table.rows).toStrictEqual([
-      { name: "main", isDefault: true, tip: "main-tip", state: "none" },
+      { name: "main", isDefault: true, tip: "main-tip", state: "none", target: expect.anything() },
       expect.objectContaining({ name: "topic", tip: "topic-tip", state: "open" }),
     ]);
   });
@@ -164,6 +177,29 @@ describe("deleteRemoteBranch", () => {
     ).rejects.toThrow("old has an open pull request (#4).");
   });
 
+  it("refuses the destination of an open PR", async () => {
+    const deleteBranch = vi.fn(async () => {});
+    const api = fakeApi([], { deleteBranch });
+    await expect(
+      deleteRemoteBranch({ ...row, target: { id: "5", title: "t" } }, deps({ api })),
+    ).rejects.toThrow("old is the destination of an open pull request (#5).");
+    expect(deleteBranch).not.toHaveBeenCalled();
+  });
+
+  it("refuses the issue branch, configured or not", async () => {
+    const deleteBranch = vi.fn(async () => {});
+    const api = fakeApi([], { deleteBranch });
+    await expect(deleteRemoteBranch({ ...row, name: "issues" }, deps({ api }))).rejects.toThrow(
+      "issues holds this repository's issues (ADR 0011)",
+    );
+    const tracker = { ...deps({ api }), config: { issues: { branch: "tracker" } } };
+    await expect(deleteRemoteBranch({ ...row, name: "tracker" }, tracker)).rejects.toThrow(
+      "tracker holds this repository's issues",
+    );
+    await deleteRemoteBranch({ ...row, name: "issues" }, tracker);
+    expect(deleteBranch).toHaveBeenCalledTimes(1);
+  });
+
   // The row can be minutes old. Deleting on it would drop commits pushed since,
   // or the source of a PR opened since.
   it("refuses when the branch moved since the row was read", async () => {
@@ -194,6 +230,18 @@ describe("deleteRemoteBranch", () => {
     const api = fakeApi([pullRequest({ id: "9", sourceBranch: "old" })], { deleteBranch });
     await expect(deleteRemoteBranch(row, deps({ api }))).rejects.toThrow(
       "old has an open pull request (#9).",
+    );
+    expect(deleteBranch).not.toHaveBeenCalled();
+  });
+
+  it("refuses when a pull request into it was opened since the row was read", async () => {
+    const deleteBranch = vi.fn(async () => {});
+    const api = fakeApi(
+      [pullRequest({ id: "9", sourceBranch: "feature", destinationBranch: "old" })],
+      { deleteBranch },
+    );
+    await expect(deleteRemoteBranch(row, deps({ api }))).rejects.toThrow(
+      "old is the destination of an open pull request (#9).",
     );
     expect(deleteBranch).not.toHaveBeenCalled();
   });

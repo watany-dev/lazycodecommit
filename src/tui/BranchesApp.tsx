@@ -6,6 +6,7 @@ import {
   type BranchTable,
   rulesSummary,
   STATE_LABEL,
+  targetLabel,
 } from "../core/branch.js";
 import type { ReviewService } from "../core/review.js";
 import { printable } from "../core/text.js";
@@ -163,11 +164,9 @@ export function BranchesApp({ actions, service, start, onCreate, onSwitch }: Pro
           exit();
         }
       } else if (input === "d") {
-        if (selected.isDefault) {
-          setNote({ text: `${selected.name} is the default branch.`, error: true });
-        } else if (selected.state === "open") {
-          setNote({ text: `${selected.name} has an open pull request.`, error: true });
-        } else setConfirmDelete(selected);
+        const refused = actions.refusal(selected);
+        if (refused) setNote({ text: refused, error: true });
+        else setConfirmDelete(selected);
       } else if (input === " ") {
         const switchBranch = actions.switchBranch;
         if (!switchBranch)
@@ -285,6 +284,7 @@ function BranchLine({
         {row.rules ? (
           <Text color={row.rules.approved ? "green" : "yellow"}> {rulesSummary(row.rules)}</Text>
         ) : null}
+        {targetLabel(row) ? <Text color="yellow"> {targetLabel(row)}</Text> : null}
       </Text>
     </Box>
   );

@@ -63,16 +63,57 @@ export function concurrency(config: Config): number {
   return config.concurrency ?? DEFAULT_CONCURRENCY;
 }
 
-/** The most recently active open PR from `head` (into `base`, when given). */
-async function findOpenPullRequest(
+/** The current branch has several open PRs (into different bases), and no id says which. */
+export class AmbiguousPullRequestError extends UsageError {
+  override name = "AmbiguousPullRequestError";
+  constructor(
+    branch: string,
+    repository: string,
+    readonly candidates: readonly PullRequest[],
+  ) {
+    const list = candidates.map((pr) => `#${pr.id} (into ${pr.destinationBranch})`).join(", ");
+    super(
+      `Several open pull requests from ${branch} in ${repository}: ${list}. Pass a pull request id.`,
+    );
+  }
+}
+
+/** The open PRs from `head` (into `base`, when given), most recently active first. */
+async function findOpenPullRequests(
   deps: Pick<PrDeps, "api" | "ctx" | "config">,
   head: string,
   base?: string,
-): Promise<PullRequest | undefined> {
+): Promise<PullRequest[]> {
   const prs = await listPullRequests({ state: "OPEN", limit: OPEN_SCAN_LIMIT }, deps);
-  return prs.find(
+  return prs.filter(
     (pr) => pr.sourceBranch === head && (base === undefined || pr.destinationBranch === base),
   );
+}
+
+/**
+ * The one open PR from the current branch. Picking the most recent of several
+ * would let any comment on one of them change which PR a write lands on.
+ */
+async function currentBranchPullRequest(
+  deps: Pick<PrDeps, "api" | "ctx" | "config" | "git">,
+): Promise<{ branch: string; pr?: PullRequest }> {
+  const branch = await currentBranchOfClone(deps);
+  const prs = await findOpenPullRequests(deps, branch);
+  if (prs.length > 1) throw new AmbiguousPullRequestError(branch, deps.ctx.repository, prs);
+  return prs[0] ? { branch, pr: prs[0] } : { branch };
+}
+
+/**
+ * The PR as it is now: read right before a write of the user's own, after any
+ * editor or question, so what others did meanwhile stays unread (spec: 未読).
+ * Undefined when the read fails: the write goes ahead, and no mark follows.
+ */
+export async function reread(
+  pr: PullRequest,
+  deps: Pick<PrDeps, "api">,
+): Promise<PullRequest | undefined> {
+  const [now] = await deps.api.getPullRequests([pr.id], 1).catch(() => []);
+  return now;
 }
 
 export interface CreateOptions {
@@ -134,7 +175,7 @@ export async function createPullRequest(opts: CreateOptions, deps: PrDeps): Prom
     );
   }
 
-  const existing = await findOpenPullRequest(deps, head, base);
+  const [existing] = await findOpenPullRequests(deps, head, base);
   if (existing) return { kind: "exists", pr: existing };
 
   let draft: Draft;
@@ -286,8 +327,7 @@ export async function resolvePullRequest(
   deps: Pick<PrDeps, "api" | "ctx" | "config" | "git">,
 ): Promise<PullRequest> {
   if (id !== undefined) return getPullRequest(id, deps);
-  const branch = await currentBranchOfClone(deps);
-  const pr = await findOpenPullRequest(deps, branch);
+  const { branch, pr } = await currentBranchPullRequest(deps);
   if (!pr) throw new UserError(`No open pull request from ${branch} in ${deps.ctx.repository}.`);
   return pr;
 }
@@ -328,8 +368,7 @@ export async function pullRequestStatus(
 ): Promise<PrStatus> {
   if (!deps.ctx.clone)
     throw notInClone(deps.ctx, "pr status works inside a clone of the repository");
-  const branch = await currentBranchOfClone(deps);
-  const pr = await findOpenPullRequest(deps, branch);
+  const { branch, pr } = await currentBranchPullRequest(deps);
   if (!pr) return { branch };
   const [approvers, rules, mergeable] = await Promise.all([
     deps.api.approvers(pr),
@@ -471,13 +510,14 @@ export async function mergePullRequest(
   }
 }
 
+/** The closed PR, and the PR as read before: what the unread mark compares (spec: 未読). */
 export async function closePullRequest(
   id: string | undefined,
   deps: Pick<PrDeps, "api" | "ctx" | "config" | "git">,
-): Promise<PullRequest> {
-  const pr = await resolvePullRequest(id, deps);
-  requireOpen(pr);
-  return deps.api.close(pr);
+): Promise<{ pr: PullRequest; before: PullRequest }> {
+  const before = await resolvePullRequest(id, deps);
+  requireOpen(before);
+  return { pr: await deps.api.close(before), before };
 }
 
 export function alreadyOpen(pr: PullRequest): string {
@@ -488,6 +528,8 @@ export interface ReopenResult {
   /** "exists": an open PR from the same branches was found, and none was opened. */
   readonly kind: "reopened" | "exists";
   readonly pr: PullRequest;
+  /** The closed PR, whose drafts and read mark move to `pr`. */
+  readonly from: PullRequest;
 }
 
 /**
@@ -502,8 +544,8 @@ export async function reopenPullRequest(
   if (from.status === "OPEN") throw new UserError(`#${id} is already open.`);
   if (from.isMerged)
     throw new UserError(`#${id} is merged, and a merged pull request cannot be reopened.`);
-  const existing = await findOpenPullRequest(deps, from.sourceBranch, from.destinationBranch);
-  if (existing) return { kind: "exists", pr: existing };
+  const [existing] = await findOpenPullRequests(deps, from.sourceBranch, from.destinationBranch);
+  if (existing) return { kind: "exists", pr: existing, from };
   for (const [what, branch] of [
     ["source", from.sourceBranch],
     ["destination", from.destinationBranch],
@@ -525,7 +567,7 @@ export async function reopenPullRequest(
     destinationBranch: from.destinationBranch,
     clientRequestToken: randomUUID(),
   });
-  return { kind: "reopened", pr };
+  return { kind: "reopened", pr, from };
 }
 
 export interface EditOptions {
@@ -536,6 +578,8 @@ export interface EditOptions {
 
 export interface EditResult {
   readonly pr: PullRequest;
+  /** The PR as read right before the update: for the unread mark (spec: 未読). */
+  readonly before: PullRequest | undefined;
   /** What was sent to CodeCommit; empty when the PR already said this. */
   readonly changed: readonly ("title" | "description")[];
 }
@@ -557,7 +601,8 @@ export async function editPullRequest(
   if (opts.title !== undefined && opts.title.trim() === "") {
     throw new UsageError("--title cannot be empty");
   }
-  let pr = await resolvePullRequest(id, deps);
+  const first = await resolvePullRequest(id, deps);
+  let pr = first;
   // CodeCommit answers PullRequestAlreadyClosedException.
   requireOpen(pr);
   // Trimmed and LF, as the editor gives text back: a description written with
@@ -575,6 +620,8 @@ export async function editPullRequest(
   checkLengths(draft);
 
   const changed: ("title" | "description")[] = [];
+  const unchanged = draft.title === current.title && draft.body === current.body;
+  const before = unchanged ? first : await reread(first, deps);
   if (draft.title !== current.title) {
     pr = await deps.api.updateTitle(pr, draft.title);
     changed.push("title");
@@ -589,5 +636,5 @@ export async function editPullRequest(
     }
     changed.push("description");
   }
-  return { pr, changed };
+  return { pr, before, changed };
 }

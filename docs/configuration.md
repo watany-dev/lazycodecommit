@@ -103,7 +103,7 @@ lazycc keeps a few files under `~/.local/state/lazycc/`
 
 | File | Contents |
 | --- | --- |
-| `seen.json` | When you last opened each PR (by region, account and PR id), for the unread marker |
+| `seen.json` | How far you have read each PR (its last activity date as last shown, or right after your own comment, approval, draft post or title/description edit; by region, account and PR id), for the unread marker |
 | `cache.json` | The home screen's last result, shown while it refreshes |
 | `identity.json` | Your ARN per set of credentials (keyed by a hash of the access key ID), from `sts:GetCallerIdentity` |
 | `drafts.json` | Review comments kept as drafts (`Tab` in a comment box) until you post them, per PR (by region, account and PR id) |

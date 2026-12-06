@@ -68,6 +68,8 @@ interface DraftProps {
   setAside: string | null;
   /** Drafts kept for another lazycc version, which this one neither shows nor posts. */
   hidden: number;
+  /** What a reopen did with the closed PR's drafts. */
+  notice?: string | null;
   add: (content: string, target: DraftTarget) => void;
   edit: (id: string, content: string) => void;
   discard: (id: string) => void;
@@ -365,6 +367,7 @@ export function PullRequestDetail({
     8 +
     (drafts?.setAside ? 1 : 0) +
     (drafts && drafts.hidden > 0 ? 1 : 0) +
+    wrappedRows(printable(drafts?.notice ?? ""), width) +
     wrappedRows(keyLine, width) +
     wrappedRows(conflictError || "", width) +
     (hasRules ? 2 : 0) +
@@ -699,6 +702,7 @@ export function PullRequestDetail({
           kept, not shown
         </Text>
       )}
+      {drafts?.notice && <Text color="yellow">{printable(drafts.notice)}</Text>}
       <Box>
         <Text wrap="truncate">
           Approvals:{" "}

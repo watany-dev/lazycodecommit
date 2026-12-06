@@ -68,11 +68,11 @@ export interface IdentityStore {
   set(key: string, arn: string): Promise<void>;
 }
 
-/** When each PR was last opened, keyed by seenKey. */
+/** How far each PR has been read, as a lastActivityDate, keyed by seenKey. */
 interface SeenStore {
   all(): Promise<ReadonlyMap<string, Date>>;
-  /** Keeps the later time; `replaces` is an older key for the same PR, removed. */
-  mark(key: string, at: Date, replaces?: string): Promise<void>;
+  /** Keeps the later time; the keys in `replaces` are removed. */
+  mark(key: string, at: Date, replaces?: readonly string[]): Promise<void>;
 }
 
 /** Last results per screen ("home", the branch table, ...), each its own section. */
@@ -139,7 +139,7 @@ export function seenKey(region: string, pr: SeenPr): string {
 const legacySeenKey = (region: string, pr: SeenPr) => `${region}/${pr.id}`;
 
 /**
- * When the PR was last opened. A mark from an older version is still read, so
+ * How far the PR has been read. A mark from an older version is still read, so
  * an upgrade does not mark every PR unread; marking the PR replaces it.
  */
 export function lastSeen(
@@ -150,13 +150,19 @@ export function lastSeen(
   return seen.get(seenKey(region, pr)) ?? seen.get(legacySeenKey(region, pr));
 }
 
+/**
+ * `replaces` is a PR this one takes over from, as a reopen's new PR does the
+ * closed one's (spec: PR の再オープン): its marks are removed.
+ */
 export function markSeen(
   state: Pick<LocalState, "seen">,
   region: string,
   pr: SeenPr,
   at: Date,
+  replaces?: SeenPr,
 ): Promise<void> {
-  return state.seen.mark(seenKey(region, pr), at, legacySeenKey(region, pr));
+  const old = replaces ? [seenKey(region, replaces), legacySeenKey(region, replaces)] : [];
+  return state.seen.mark(seenKey(region, pr), at, [legacySeenKey(region, pr), ...old]);
 }
 
 export function createLocalState(env: Env): LocalState {
@@ -207,7 +213,7 @@ export function createLocalState(env: Env): LocalState {
     },
     seen: {
       async all() {
-        // A mark just made (leaving a review) must be in what the home reads next.
+        // A mark just made (in a review) must be in what the home reads next.
         await queue;
         const map = new Map<string, Date>();
         for (const [k, v] of Object.entries(await readObject(path("seen.json")))) {
@@ -216,9 +222,9 @@ export function createLocalState(env: Env): LocalState {
         }
         return map;
       },
-      mark: (key, at, replaces) =>
+      mark: (key, at, replaces = []) =>
         update("seen.json", (o) => {
-          if (replaces !== undefined) delete o[replaces];
+          for (const k of replaces) delete o[k];
           const prev = typeof o[key] === "string" ? Date.parse(o[key] as string) : Number.NaN;
           if (!(prev >= at.getTime())) o[key] = at.toISOString();
         }),

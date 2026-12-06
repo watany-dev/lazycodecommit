@@ -42,7 +42,6 @@ type View =
       readonly kind: "review";
       readonly repository: string;
       readonly pullRequestId: string | null;
-      readonly authorArn?: string;
     };
 
 const CHROME_LINES = 8;
@@ -201,7 +200,6 @@ export function HomeApp({
           kind: "review",
           repository: selected.pr.repository,
           pullRequestId: selected.pr.id,
-          authorArn: selected.pr.authorArn,
         });
       } else if (selected && input === "u") {
         setNote(actions.consoleUrl(selected.pr));
@@ -222,8 +220,6 @@ export function HomeApp({
             return;
           }
           setView({ kind: "home" });
-          // Mark it here too: the review's own mark on leaving lands after the reads below.
-          actions.markSeen({ id: view.pullRequestId, authorArn: view.authorArn });
           // Back with fresh unread marks at once; an approval or merge shows after the refresh.
           void actions.unreadMarker().then((mark) => setInbox((prev) => prev && mark(prev)));
           if (repos) void refresh(repos);

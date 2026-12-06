@@ -47,7 +47,12 @@ describe("two lazycc processes saving state at once, for any mix of saves", () =
             const run = (s: typeof a, ops: Op[]) =>
               Promise.all(
                 ops.map((o) => {
-                  if (o.kind === "mark") return s.seen.mark(o.key, new Date(o.at), o.replaces);
+                  if (o.kind === "mark")
+                    return s.seen.mark(
+                      o.key,
+                      new Date(o.at),
+                      o.replaces ? [o.replaces] : undefined,
+                    );
                   if (o.kind === "identity")
                     return s.identity.set(o.key, `arn:aws:iam::1:user/${o.key}`);
                   if (o.kind === "cache") return s.cache.set(o.section, o.value);

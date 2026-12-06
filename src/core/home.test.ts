@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CiApi } from "../aws/ci.js";
 import type { Config } from "../state/config.js";
+import { markSeen } from "../state/local.js";
 import { fakeApi, fakeState, pullRequest } from "../testing/fakes.js";
 import { homeActions } from "./home.js";
 
@@ -23,7 +24,10 @@ const noCi = async (): Promise<CiApi> => {
   throw new Error("CI is not configured in this test");
 };
 
-function setup(repos?: string[], extra: { config?: Config; ci?: () => Promise<CiApi> } = {}) {
+function setup(
+  repos?: string[],
+  extra: { config?: Config; ci?: () => Promise<CiApi>; cloneRepo?: string } = {},
+) {
   const state = fakeState();
   const actions = homeActions({
     api: fakeApi(prs),
@@ -32,7 +36,8 @@ function setup(repos?: string[], extra: { config?: Config; ci?: () => Promise<Ci
     env: { XDG_CONFIG_HOME: dir },
     region: "us-east-1",
     me: ME,
-    initial: repos,
+    initial: repos ?? (extra.cloneRepo ? [extra.cloneRepo] : undefined),
+    cloneRepo: extra.cloneRepo,
     ci: extra.ci ?? noCi,
   });
   return { state, actions };
@@ -93,7 +98,7 @@ describe("homeActions", () => {
     const items = await Promise.all(inbox.items.map(actions.details));
     expect(items[1]?.rules).toBeDefined();
     await actions.save({ ...inbox, items });
-    actions.markSeen(inbox.items[0]!.pr);
+    await markSeen(state, "us-east-1", inbox.items[0]!.pr, inbox.items[0]!.pr.lastActivityDate);
     await state.flush();
     const cached = await actions.cached(["b", "a"]);
     expect(cached?.items.map((i) => [i.pr.id, i.unread])).toEqual([
@@ -121,6 +126,7 @@ describe("homeActions", () => {
       region: "us-east-1",
       me: ME,
       initial: undefined,
+      cloneRepo: undefined,
     });
     await expect(actions.listRepositories()).rejects.toThrow("throttled");
     expect(await actions.listRepositories()).toEqual(["a", "b"]);
@@ -138,6 +144,30 @@ describe("homeActions", () => {
     expect(actions.watched()).toEqual(["b"]);
     const file = JSON.parse(await readFile(join(dir, "lazycc", "config.json"), "utf8"));
     expect(file).toEqual({ repos: ["b"] });
+  });
+
+  it("keeps the clone's repository when w adds one to an unset repos (#126)", async () => {
+    const { actions } = setup(undefined, { cloneRepo: "a" });
+    expect(actions.watched()).toEqual(["a"]);
+    expect(await actions.toggleWatch("b")).toEqual(["a", "b"]);
+    expect(await actions.toggleWatch("b")).toEqual(["a"]);
+    const file = JSON.parse(await readFile(join(dir, "lazycc", "config.json"), "utf8"));
+    expect(file).toEqual({ repos: ["a"] });
+  });
+
+  it("still watches the clone's repository after w removes it from an unset repos", async () => {
+    const { actions } = setup(undefined, { cloneRepo: "a" });
+    expect(await actions.toggleWatch("a")).toEqual(["a"]);
+    expect(actions.watched()).toEqual(["a"]);
+  });
+
+  it("ignores the clone's repository once repos is set", async () => {
+    const { actions } = setup(["x"], { cloneRepo: "a" });
+    const { writeFile, mkdir } = await import("node:fs/promises");
+    await mkdir(join(dir, "lazycc"), { recursive: true });
+    await writeFile(join(dir, "lazycc", "config.json"), '{"repos":["x"]}');
+    expect(actions.watched()).toEqual(["x"]);
+    expect(await actions.toggleWatch("b")).toEqual(["x", "b"]);
   });
 
   it("keeps a repository another lazycc started watching meanwhile", async () => {
@@ -159,11 +189,9 @@ describe("homeActions", () => {
     expect(actions.watched()).toEqual(["a"]);
   });
 
-  it("ignores failures to save the cache or a read mark", async () => {
+  it("ignores failures to save the cache", async () => {
     const { state, actions } = setup(["a"]);
     Object.assign(state.cache, { set: fail });
-    Object.assign(state.seen, { mark: fail });
     await expect(actions.save(await actions.fetch(["a"]))).resolves.toBeUndefined();
-    expect(() => actions.markSeen({ id: "1" })).not.toThrow();
   });
 });

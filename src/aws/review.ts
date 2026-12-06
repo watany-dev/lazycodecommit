@@ -321,6 +321,12 @@ export function createReviewApi(client: CodeCommitClient) {
     return allDifferences;
   }
 
+  /** The PR alone, for its lastActivityDate after a write: the unread mark (spec: 未読). */
+  async function getLastActivityDate(pullRequestId: string): Promise<Date | undefined> {
+    const { pullRequest } = await client.send(new GetPullRequestCommand({ pullRequestId }));
+    return pullRequest?.lastActivityDate;
+  }
+
   /**
    * `loadDifferences` replaces the GetDifferences call, so a clone can diff with git
    * (spec: clone 内の diff). It gets the PR's first target, which has both commits.
@@ -663,6 +669,7 @@ export function createReviewApi(client: CodeCommitClient) {
   return {
     listPullRequests,
     getAllDifferences,
+    getLastActivityDate,
     getPullRequestDetail,
     getComments,
     postComment,

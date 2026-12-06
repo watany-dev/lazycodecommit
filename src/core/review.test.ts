@@ -304,17 +304,22 @@ describe("blob contents", () => {
 describe("reopenById", () => {
   const closed = cc.pullRequest({ id: "6", status: "CLOSED" });
 
-  it("answers the new PR's id", async () => {
+  it("answers the new PR and the closed one", async () => {
     const codecommit = cc.fakeApi([closed]);
-    expect(await reopenById("6", "demo", codecommit)).toBe("42");
+    expect(await reopenById("6", "demo", codecommit)).toMatchObject({
+      kind: "reopened",
+      pr: { id: "42" },
+      from: { id: "6" },
+    });
     expect(codecommit.created).toHaveLength(1);
   });
 
-  it("refuses, naming the open PR, when one from the same branches is open", async () => {
+  it("answers the open PR from the same branches, opening none", async () => {
     const codecommit = cc.fakeApi([closed, cc.pullRequest({ id: "7", title: "Again" })]);
-    await expect(reopenById("6", "demo", codecommit)).rejects.toThrow(
-      "A pull request from topic into main is already open: #7 Again",
-    );
+    expect(await reopenById("6", "demo", codecommit)).toMatchObject({
+      kind: "exists",
+      pr: { id: "7" },
+    });
     expect(codecommit.created).toEqual([]);
   });
 });

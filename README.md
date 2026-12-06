@@ -157,7 +157,7 @@ is optional, the current branch's open PR is used.
 | `lazycc issue comment <n>` | Comment with `-b text`, `-F file`, or the editor on a terminal |
 | `lazycc issue close <n>`, `lazycc issue reopen <n>` | Close or reopen an issue |
 | `lazycc branch` | Branches with their PR state, ahead/behind counts against the default branch, last commit and approval rules. On a terminal it opens the branch screen |
-| `lazycc branch delete <name>` | Delete a branch on CodeCommit (not the local one) after asking; `--yes` skips the question, and is required without a terminal. Refuses the default branch and a branch with an open PR, and a branch that moved while the question was open |
+| `lazycc branch delete <name>` | Delete a branch on CodeCommit (not the local one) after asking; `--yes` skips the question, and is required without a terminal. Refuses the default branch, the issues branch, a branch with an open PR, and a branch that moved while the question was open |
 | `lazycc browse [<repo>]` | Read a repository's tree and files through the API, no clone needed. `--ref` picks a branch or a full 40-character commit ID (default: the default branch), `--path` where to start. On a terminal it opens the browse screen; otherwise it prints the folder listing or the file |
 | `lazycc clone <repo> [<dir>]` | Clone by name. `--protocol https\|ssh\|grc` (default `https`; `grc` is [git-remote-codecommit](https://github.com/aws/git-remote-codecommit)). Flags after `--` go to `git clone` |
 | `lazycc completion bash\|zsh\|fish` | Print a completion script |

@@ -9,7 +9,9 @@ import { type BrowseNode, browseActions, ENTRY_MARK } from "../core/browse.js";
 import { lazyCiClient, pullRequestChecks, repositoryRuns } from "../core/checks.js";
 import { cloneRepository } from "../core/clone.js";
 import {
+  carryDrafts,
   type DraftStorage,
+  describeCarried,
   draftKey,
   draftStorage,
   postPullRequestDrafts,
@@ -34,6 +36,7 @@ import { type HomeActions, homeActions } from "../core/home.js";
 import {
   fetchInbox,
   isPending,
+  isUnread,
   loadAllDetails,
   loadDetails,
   resolveMe,
@@ -41,6 +44,7 @@ import {
   watchedRepositories,
 } from "../core/inbox.js";
 import {
+  AmbiguousPullRequestError,
   alreadyOpen,
   approvePullRequest,
   checkoutPullRequest,
@@ -54,13 +58,14 @@ import {
   overridePullRequest,
   type PrDeps,
   pullRequestStatus,
+  type ReopenResult,
   reopenPullRequest,
   resolvePullRequest,
 } from "../core/pr.js";
 import { printable } from "../core/text.js";
 import { type Git, GitError } from "../git/git.js";
 import { type Config, ConfigError, configPath } from "../state/config.js";
-import { type LocalState, markSeen as markSeenIn, type SeenPr } from "../state/local.js";
+import { type LocalState, lastSeen, markSeen as markSeenIn, type SeenPr } from "../state/local.js";
 import type { ReviewRequest, TopRequest, TopViews } from "../tui/index.js";
 import { completionScript, SHELLS, type Shell } from "./completion.js";
 import {
@@ -510,345 +515,373 @@ async function runCommand(
     });
   }
 
-  switch (command) {
-    case "branch": {
-      const branchDeps = { api, git, ctx, config };
-      if (tui) {
-        return runTop(
-          {
-            start: "branches",
-            flagRepo: str(values, "repo"),
-            ctx,
-            config,
-            git,
-            api,
-            ...optional("homeCtx", await homeContext(input)),
-          },
-          deps,
-        );
+  try {
+    switch (command) {
+      case "branch": {
+        const branchDeps = { api, git, ctx, config };
+        if (tui) {
+          return runTop(
+            {
+              start: "branches",
+              flagRepo: str(values, "repo"),
+              ctx,
+              config,
+              git,
+              api,
+              ...optional("homeCtx", await homeContext(input)),
+            },
+            deps,
+          );
+        }
+        const table = await loadBranchTable(branchDeps);
+        if (json) print(branchJson(table));
+        else for (const line of branchLines(table)) io.out(line);
+        return 0;
       }
-      const table = await loadBranchTable(branchDeps);
-      if (json) print(branchJson(table));
-      else for (const line of branchLines(table)) io.out(line);
-      return 0;
-    }
-    case "browse": {
-      const actions = await browseActions({ api, ctx }, region, str(values, "ref"));
-      const path = str(values, "path") ?? "";
-      const node = await actions.open(actions.startRef, path);
-      const url = actions.consoleUrl(node.ref, node.path);
-      if (json) print(browseJson(ctx.repository, node, url));
-      else if (node.kind === "folder") for (const e of node.entries) io.out(entryLine(e));
-      else if (node.text !== undefined) io.out(node.text.replace(/\n$/, ""));
-      else {
-        io.err(
-          node.tooLarge
-            ? `lazycc: ${node.path} is too large for the CodeCommit API. Run \`lazycc clone ${ctx.repository}\` to read it.`
-            : `lazycc: ${node.path} is a binary file (${node.size} bytes), not shown.`,
-        );
-        io.err(url);
-        return 1;
-      }
-      return 0;
-    }
-    case "clone": {
-      const url = await cloneRepository(
-        {
-          repository: ctx.repository,
-          ...optional("protocol", str(values, "protocol")),
-          region,
-          ...optional("profile", ctx.profile),
-          args: positionals.slice(1),
-        },
-        { git, api },
-      );
-      if (json) print({ repository: ctx.repository, url });
-      return 0;
-    }
-    case "pr checkout": {
-      const result = await checkoutPullRequest(positionals[0] as string, prDeps);
-      if (json)
-        print({
-          branch: result.branch,
-          created: result.created,
-          pullRequest: prJson(result.pr, region),
-        });
-      else
-        io.err(
-          result.created
-            ? `Switched to a new branch ${result.branch} tracking origin/${result.branch} (#${result.pr.id}).`
-            : `Switched to ${result.branch}, ${result.ahead ? "ahead of" : "up to date with"} origin/${result.branch} (#${result.pr.id}).`,
-        );
-      return 0;
-    }
-    case "pr create": {
-      const result = await createPullRequest(
-        {
-          ...optional("base", str(values, "base")),
-          ...optional("head", str(values, "head")),
-          ...optional("title", str(values, "title")),
-          ...optional("body", str(values, "body")),
-          ...optional("bodyFile", str(values, "body-file")),
-          fill: values["fill"] === true,
-          push: values["push"] === true,
-          noPush: values["no-push"] === true,
-          dryRun: values["dry-run"] === true,
-        },
-        prDeps,
-      );
-      if (result.kind === "dry-run") {
-        const { kind: _, ...plan } = result;
-        if (json) print({ dryRun: true, ...plan });
+      case "browse": {
+        const actions = await browseActions({ api, ctx }, region, str(values, "ref"));
+        const path = str(values, "path") ?? "";
+        const node = await actions.open(actions.startRef, path);
+        const url = actions.consoleUrl(node.ref, node.path);
+        if (json) print(browseJson(ctx.repository, node, url));
+        else if (node.kind === "folder") for (const e of node.entries) io.out(entryLine(e));
+        else if (node.text !== undefined) io.out(node.text.replace(/\n$/, ""));
         else {
-          io.out(
-            `Would ${plan.wouldPush ? "push and " : ""}create a pull request in ${plan.repository}:`,
+          io.err(
+            node.tooLarge
+              ? `lazycc: ${node.path} is too large for the CodeCommit API. Run \`lazycc clone ${ctx.repository}\` to read it.`
+              : `lazycc: ${node.path} is a binary file (${node.size} bytes), not shown.`,
           );
-          io.out(`  ${plan.head} → ${plan.base}`);
-          io.out(`  title: ${plan.title}`);
-          io.out(
-            plan.body ? `  body:\n${plan.body.replace(/^(?=.)/gm, "    ")}` : "  body: (empty)",
-          );
+          io.err(url);
+          return 1;
         }
         return 0;
       }
-      const url = consoleUrl(region, result.pr.repository, result.pr.id);
-      if (result.kind === "exists") {
-        // The shape of pr view --json (spec: PR 作成), CI results included.
-        if (json) print({ existing: true, ...(await viewJson(result.pr)) });
-        io.err(alreadyOpen(result.pr));
-        if (!json) io.err(url);
-        return 1;
-      }
-      if (json) print(await viewJson(result.pr));
-      else {
-        io.out(`Created pull request #${result.pr.id}: ${result.pr.title}`);
-        io.out(url);
-      }
-      return 0;
-    }
-    case "pr list": {
-      if (
-        io.interactive &&
-        !json &&
-        values["state"] === undefined &&
-        values["limit"] === undefined
-      ) {
-        await reviewScreen(null);
+      case "clone": {
+        const url = await cloneRepository(
+          {
+            repository: ctx.repository,
+            ...optional("protocol", str(values, "protocol")),
+            region,
+            ...optional("profile", ctx.profile),
+            args: positionals.slice(1),
+          },
+          { git, api },
+        );
+        if (json) print({ repository: ctx.repository, url });
         return 0;
       }
-      const state = (str(values, "state") ?? "open").toUpperCase();
-      if (state !== "OPEN" && state !== "CLOSED")
-        throw new UsageError("--state must be open or closed");
-      const limitText = str(values, "limit") ?? "30";
-      const limit = Number(limitText);
-      // Digits only: Number() also takes "0x10", "1e1" and " 2".
-      if (!/^\d+$/.test(limitText) || limit < 1)
-        throw new UsageError(`--limit must be a positive integer: ${limitText}`);
-      const prs = await listPullRequests({ state, limit }, prDeps);
-      if (json) print(prs.map((pr) => prJson(pr, region)));
-      else if (prs.length === 0)
-        io.err(`No ${state.toLowerCase()} pull requests in ${ctx.repository}.`);
-      else for (const line of listLines(prs)) io.out(line);
-      return 0;
-    }
-    case "branch delete": {
-      const name = positionals[0] as string;
-      const { tip } = await deleteBranchByName(name, {
-        api,
-        git,
-        ctx,
-        config,
-        ...(values["yes"] === true ? {} : { confirm: io.confirm }),
-      });
-      if (json) print({ repository: ctx.repository, branch: name, commit: tip, deleted: true });
-      else io.out(`Deleted ${name} (${tip.slice(0, 7)}) on CodeCommit.`);
-      return 0;
-    }
-    case "pr comment": {
-      const act = action as CommentAction;
-      const { pr, commentId } = await commentOnPullRequest(
-        positionals[0],
-        act,
-        {
-          ...optional("body", str(values, "body")),
-          ...optional("bodyFile", str(values, "body-file")),
-        },
-        { ...prDeps, review },
-      );
-      if (json)
-        print({
-          ...commentActionJson(act, commentId),
-          pullRequest: prJson(pr, region),
-        });
-      else done(`${commentActionLine(act)} #${pr.id} ${printable(pr.title)}`, pr);
-      return 0;
-    }
-    case "pr drafts": {
-      const pr = await resolvePullRequest(positionals[0], prDeps);
-      const storage = draftStorage(local.drafts, region);
-      const key = draftKey({ pullRequestId: pr.id, authorArn: pr.authorArn });
-      const stored = await storage.load(key);
-      noteStored(io, stored);
-      if (values["submit"] !== true || stored.drafts.length === 0) {
-        if (json) {
-          print(
-            values["submit"] === true
-              ? { posted: 0, remaining: [], pullRequest: prJson(pr, region) }
-              : draftsJson(stored.drafts),
+      case "pr checkout": {
+        const result = await checkoutPullRequest(positionals[0] as string, prDeps);
+        if (json)
+          print({
+            branch: result.branch,
+            created: result.created,
+            pullRequest: prJson(result.pr, region),
+          });
+        else
+          io.err(
+            result.created
+              ? `Switched to a new branch ${result.branch} tracking origin/${result.branch} (#${result.pr.id}).`
+              : `Switched to ${result.branch}, ${result.ahead ? "ahead of" : "up to date with"} origin/${result.branch} (#${result.pr.id}).`,
           );
-        } else if (stored.drafts.length === 0) io.err(`No drafts on #${pr.id}.`);
-        else for (const line of draftLines(stored.drafts)) io.out(line);
         return 0;
       }
-      // Loaded here only: it brings the review screen's blob decoding, which
-      // reads lines the way they were shown when the drafts were written.
-      const { createReviewService } = await import("../core/review.js");
-      let current = stored.drafts;
-      const result = await postPullRequestDrafts({
-        service: createReviewService(await review(), ctx.clone ? git : undefined),
-        repository: pr.repository,
-        pullRequestId: pr.id,
-        current: () => current,
-        save: async (list) => (current = (await storage.save(key, list)).drafts),
-      });
-      const moved = result.remaining.filter((d) => d.problem?.kind === "moved").length;
-      if (json) {
-        print({
-          posted: result.posted,
-          remaining: draftsJson(result.remaining),
-          pullRequest: prJson(pr, region),
+      case "pr create": {
+        const result = await createPullRequest(
+          {
+            ...optional("base", str(values, "base")),
+            ...optional("head", str(values, "head")),
+            ...optional("title", str(values, "title")),
+            ...optional("body", str(values, "body")),
+            ...optional("bodyFile", str(values, "body-file")),
+            fill: values["fill"] === true,
+            push: values["push"] === true,
+            noPush: values["no-push"] === true,
+            dryRun: values["dry-run"] === true,
+          },
+          prDeps,
+        );
+        if (result.kind === "dry-run") {
+          const { kind: _, ...plan } = result;
+          if (json) print({ dryRun: true, ...plan });
+          else {
+            io.out(
+              `Would ${plan.wouldPush ? "push and " : ""}create a pull request in ${plan.repository}:`,
+            );
+            io.out(`  ${plan.head} → ${plan.base}`);
+            io.out(`  title: ${plan.title}`);
+            io.out(
+              plan.body ? `  body:\n${plan.body.replace(/^(?=.)/gm, "    ")}` : "  body: (empty)",
+            );
+          }
+          return 0;
+        }
+        const url = consoleUrl(region, result.pr.repository, result.pr.id);
+        if (result.kind === "exists") {
+          // The shape of pr view --json (spec: PR 作成), CI results included.
+          if (json) print({ existing: true, ...(await viewJson(result.pr)) });
+          io.err(alreadyOpen(result.pr));
+          if (!json) io.err(url);
+          return 1;
+        }
+        if (json) print(await viewJson(result.pr));
+        else {
+          io.out(`Created pull request #${result.pr.id}: ${result.pr.title}`);
+          io.out(url);
+        }
+        return 0;
+      }
+      case "pr list": {
+        if (
+          io.interactive &&
+          !json &&
+          values["state"] === undefined &&
+          values["limit"] === undefined
+        ) {
+          await reviewScreen(null);
+          return 0;
+        }
+        const state = (str(values, "state") ?? "open").toUpperCase();
+        if (state !== "OPEN" && state !== "CLOSED")
+          throw new UsageError("--state must be open or closed");
+        const limitText = str(values, "limit") ?? "30";
+        const limit = Number(limitText);
+        // Digits only: Number() also takes "0x10", "1e1" and " 2".
+        if (!/^\d+$/.test(limitText) || limit < 1)
+          throw new UsageError(`--limit must be a positive integer: ${limitText}`);
+        const prs = await listPullRequests({ state, limit }, prDeps);
+        if (json) print(prs.map((pr) => prJson(pr, region)));
+        else if (prs.length === 0)
+          io.err(`No ${state.toLowerCase()} pull requests in ${ctx.repository}.`);
+        else for (const line of listLines(prs)) io.out(line);
+        return 0;
+      }
+      case "branch delete": {
+        const name = positionals[0] as string;
+        const { tip } = await deleteBranchByName(name, {
+          api,
+          git,
+          ctx,
+          config,
+          ...(values["yes"] === true ? {} : { confirm: io.confirm }),
         });
-      } else
-        done(`Posted ${plural(result.posted, "draft")} on #${pr.id} ${printable(pr.title)}`, pr);
-      if (result.stopped?.problem) {
-        io.err(
-          `lazycc: stopped at draft ${result.stopped.id.slice(0, 8)}: ${result.stopped.problem.message}`,
-        );
-      }
-      if (moved > 0) {
-        io.err(
-          `lazycc: ${plural(moved, "draft")} not posted: ${moved === 1 ? "its line" : "their lines"} changed in new commits. Check ${moved === 1 ? "it" : "them"} in \`lazycc pr view ${pr.id}\` (D).`,
-        );
-      }
-      return result.stopped || moved > 0 ? 1 : 0;
-    }
-    case "pr approve": {
-      const approve = values["revoke"] !== true;
-      const pr = await approvePullRequest(positionals[0], approve, prDeps);
-      if (json) print({ approved: approve, pullRequest: prJson(pr, region) });
-      else
-        done(
-          `${approve ? "Approved" : "Revoked your approval of"} #${pr.id} ${printable(pr.title)}`,
-          pr,
-        );
-      return 0;
-    }
-    case "pr override": {
-      const override = values["revoke"] !== true;
-      const { pr, changed } = await overridePullRequest(positionals[0], override, prDeps);
-      if (json) print({ overridden: override, changed, pullRequest: prJson(pr, region) });
-      else if (!changed) io.err(`#${pr.id} is ${override ? "already" : "not"} overridden.`);
-      else
-        done(
-          `${override ? "Overrode the approval rules of" : "Revoked the approval rule override of"} #${pr.id} ${printable(pr.title)}`,
-          pr,
-        );
-      return 0;
-    }
-    case "pr merge": {
-      const strategy = mergeStrategy(values, config);
-      const pr = await mergePullRequest(positionals[0], strategy, prDeps);
-      if (json) print(prJson(pr, region));
-      else
-        done(
-          `Merged #${pr.id} ${printable(pr.title)} into ${pr.destinationBranch} (${strategy})`,
-          pr,
-        );
-      return 0;
-    }
-    case "pr close": {
-      const pr = await closePullRequest(positionals[0], prDeps);
-      if (json) print(prJson(pr, region));
-      else done(`Closed #${pr.id} ${printable(pr.title)}`, pr);
-      return 0;
-    }
-    case "pr reopen": {
-      const from = positionals[0] as string;
-      const { kind, pr } = await reopenPullRequest(from, prDeps);
-      if (kind === "exists") {
-        if (json) print({ existing: true, ...(await viewJson(pr)) });
-        io.err(alreadyOpen(pr));
-        if (!json) io.err(consoleUrl(region, pr.repository, pr.id));
-        return 1;
-      }
-      if (json) print({ reopenedFrom: from, ...(await viewJson(pr)) });
-      else
-        done(
-          `Opened #${pr.id} ${printable(pr.title)} from the branches of #${from} (CodeCommit cannot reopen a closed pull request)`,
-          pr,
-        );
-      return 0;
-    }
-    case "pr edit": {
-      const { pr, changed } = await editPullRequest(
-        positionals[0],
-        {
-          ...optional("title", str(values, "title")),
-          ...optional("body", str(values, "body")),
-          ...optional("bodyFile", str(values, "body-file")),
-        },
-        prDeps,
-      );
-      if (json) print(prJson(pr, region));
-      else if (changed.length === 0) io.err(`No changes to #${pr.id} ${printable(pr.title)}`);
-      else done(`Updated the ${changed.join(" and ")} of #${pr.id} ${printable(pr.title)}`, pr);
-      return 0;
-    }
-    case "pr diff": {
-      const pr = await resolvePullRequest(positionals[0], prDeps);
-      const diff = await pullRequestDiff(pr, { api, ...(ctx.clone ? { git } : {}) });
-      if (json) print({ pullRequest: prJson(pr, region), diff });
-      else if (diff) io.out(diff.replace(/\n$/, ""));
-      return 0;
-    }
-    case "pr view": {
-      const pr = await resolvePullRequest(positionals[0], prDeps);
-      // --comments prints on a terminal too: the review screen shows them anyway.
-      const threads =
-        values["comments"] === true ? await loadComments(pr, await review()) : undefined;
-      if (io.interactive && !json && !threads) {
-        await reviewScreen({ pullRequestId: pr.id });
+        if (json) print({ repository: ctx.repository, branch: name, commit: tip, deleted: true });
+        else io.out(`Deleted ${name} (${tip.slice(0, 7)}) on CodeCommit.`);
         return 0;
       }
-      if (json) {
-        print({ ...(await viewJson(pr)), ...(threads ? { comments: commentsJson(threads) } : {}) });
+      case "pr comment": {
+        const act = action as CommentAction;
+        const { pr, before, commentId } = await commentOnPullRequest(
+          positionals[0],
+          act,
+          {
+            ...optional("body", str(values, "body")),
+            ...optional("bodyFile", str(values, "body-file")),
+          },
+          { ...prDeps, review },
+        );
+        await markOwnWrite(api, local, region, before);
+        if (json)
+          print({
+            ...commentActionJson(act, commentId),
+            pullRequest: prJson(pr, region),
+          });
+        else done(`${commentActionLine(act)} #${pr.id} ${printable(pr.title)}`, pr);
         return 0;
       }
-      const checks = await loadChecks(pr);
-      for (const line of viewLines(pr, region, checks)) io.out(line);
-      if (threads) for (const line of commentLines(threads)) io.out(line);
-      return 0;
-    }
-    default: {
-      const status = await pullRequestStatus(prDeps);
-      const checks = status.pr ? await loadChecks(status.pr) : null;
-      if (json) {
-        print({
-          branch: status.branch,
-          pullRequest: status.pr ? prJson(status.pr, region) : null,
-          ...(status.pr
-            ? {
-                approvedBy: status.approvers,
-                approvalRules: status.rules,
-                overriddenBy: status.overrider ?? null,
-                mergeable: status.mergeable,
-                checks: checksJson(checks),
-              }
-            : {}),
+      case "pr drafts": {
+        const pr = await resolvePullRequest(positionals[0], prDeps);
+        const storage = draftStorage(local.drafts, region);
+        const key = draftKeyOf(pr);
+        const stored = await storage.load(key);
+        noteStored(io, stored);
+        if (values["submit"] !== true || stored.drafts.length === 0) {
+          if (json) {
+            print(
+              values["submit"] === true
+                ? { posted: 0, remaining: [], pullRequest: prJson(pr, region) }
+                : draftsJson(stored.drafts),
+            );
+          } else if (stored.drafts.length === 0) io.err(`No drafts on #${pr.id}.`);
+          else for (const line of draftLines(stored.drafts)) io.out(line);
+          return 0;
+        }
+        // Loaded here only: it brings the review screen's blob decoding, which
+        // reads lines the way they were shown when the drafts were written.
+        const { createReviewService } = await import("../core/review.js");
+        let current = stored.drafts;
+        // The PR as read before the first post; a failure after it may follow a post.
+        let before: PullRequest | undefined;
+        const result = await postPullRequestDrafts({
+          service: createReviewService(await review(), ctx.clone ? git : undefined),
+          repository: pr.repository,
+          pullRequestId: pr.id,
+          current: () => current,
+          save: async (list) => (current = (await storage.save(key, list)).drafts),
+          onTip: (_tip, read) => {
+            before = { ...pr, lastActivityDate: read.lastActivityDate ?? pr.lastActivityDate };
+          },
+        }).catch(async (error: unknown) => {
+          await markOwnWrite(api, local, region, before);
+          throw error;
         });
-      } else for (const line of statusLines(status, region, checks)) io.out(line);
-      return 0;
+        if (result.posted > 0) await markOwnWrite(api, local, region, before);
+        const moved = result.remaining.filter((d) => d.problem?.kind === "moved").length;
+        if (json) {
+          print({
+            posted: result.posted,
+            remaining: draftsJson(result.remaining),
+            pullRequest: prJson(pr, region),
+          });
+        } else
+          done(`Posted ${plural(result.posted, "draft")} on #${pr.id} ${printable(pr.title)}`, pr);
+        if (result.stopped?.problem) {
+          io.err(
+            `lazycc: stopped at draft ${result.stopped.id.slice(0, 8)}: ${result.stopped.problem.message}`,
+          );
+        }
+        if (moved > 0) {
+          io.err(
+            `lazycc: ${plural(moved, "draft")} not posted: ${moved === 1 ? "its line" : "their lines"} changed in new commits. Check ${moved === 1 ? "it" : "them"} in \`lazycc pr view ${pr.id}\` (D).`,
+          );
+        }
+        return result.stopped || moved > 0 ? 1 : 0;
+      }
+      case "pr approve": {
+        const approve = values["revoke"] !== true;
+        const pr = await approvePullRequest(positionals[0], approve, prDeps);
+        await markOwnWrite(api, local, region, pr);
+        if (json) print({ approved: approve, pullRequest: prJson(pr, region) });
+        else
+          done(
+            `${approve ? "Approved" : "Revoked your approval of"} #${pr.id} ${printable(pr.title)}`,
+            pr,
+          );
+        return 0;
+      }
+      case "pr override": {
+        const override = values["revoke"] !== true;
+        const { pr, changed } = await overridePullRequest(positionals[0], override, prDeps);
+        if (json) print({ overridden: override, changed, pullRequest: prJson(pr, region) });
+        else if (!changed) io.err(`#${pr.id} is ${override ? "already" : "not"} overridden.`);
+        else
+          done(
+            `${override ? "Overrode the approval rules of" : "Revoked the approval rule override of"} #${pr.id} ${printable(pr.title)}`,
+            pr,
+          );
+        return 0;
+      }
+      case "pr merge": {
+        const strategy = mergeStrategy(values, config);
+        const pr = await mergePullRequest(positionals[0], strategy, prDeps);
+        if (json) print(prJson(pr, region));
+        else
+          done(
+            `Merged #${pr.id} ${printable(pr.title)} into ${pr.destinationBranch} (${strategy})`,
+            pr,
+          );
+        return 0;
+      }
+      case "pr close": {
+        const { pr, before } = await closePullRequest(positionals[0], prDeps);
+        await markOwnWrite(api, local, region, before);
+        if (json) print(prJson(pr, region));
+        else done(`Closed #${pr.id} ${printable(pr.title)}`, pr);
+        return 0;
+      }
+      case "pr reopen": {
+        const from = positionals[0] as string;
+        const reopened = await reopenPullRequest(from, prDeps);
+        const { kind, pr } = reopened;
+        const carried = await carryReopened(api, local, region, reopened);
+        if (kind === "exists") {
+          if (json) print({ existing: true, ...(await viewJson(pr)) });
+          io.err(alreadyOpen(pr));
+          if (!json) io.err(consoleUrl(region, pr.repository, pr.id));
+          if (carried) io.err(`lazycc: ${carried}`);
+          return 1;
+        }
+        if (json) print({ reopenedFrom: from, ...(await viewJson(pr)) });
+        else
+          done(
+            `Opened #${pr.id} ${printable(pr.title)} from the branches of #${from} (CodeCommit cannot reopen a closed pull request)`,
+            pr,
+          );
+        if (carried) io.err(`lazycc: ${carried}`);
+        return 0;
+      }
+      case "pr edit": {
+        const { pr, before, changed } = await editPullRequest(
+          positionals[0],
+          {
+            ...optional("title", str(values, "title")),
+            ...optional("body", str(values, "body")),
+            ...optional("bodyFile", str(values, "body-file")),
+          },
+          prDeps,
+        );
+        if (changed.length > 0) await markOwnWrite(api, local, region, before);
+        if (json) print(prJson(pr, region));
+        else if (changed.length === 0) io.err(`No changes to #${pr.id} ${printable(pr.title)}`);
+        else done(`Updated the ${changed.join(" and ")} of #${pr.id} ${printable(pr.title)}`, pr);
+        return 0;
+      }
+      case "pr diff": {
+        const pr = await resolvePullRequest(positionals[0], prDeps);
+        const diff = await pullRequestDiff(pr, { api, ...(ctx.clone ? { git } : {}) });
+        if (json) print({ pullRequest: prJson(pr, region), diff });
+        else if (diff) io.out(diff.replace(/\n$/, ""));
+        return 0;
+      }
+      case "pr view": {
+        const pr = await resolvePullRequest(positionals[0], prDeps);
+        // --comments prints on a terminal too: the review screen shows them anyway.
+        const threads =
+          values["comments"] === true ? await loadComments(pr, await review()) : undefined;
+        if (io.interactive && !json && !threads) {
+          await reviewScreen({ pullRequestId: pr.id });
+          return 0;
+        }
+        if (json) {
+          print({
+            ...(await viewJson(pr)),
+            ...(threads ? { comments: commentsJson(threads) } : {}),
+          });
+          return 0;
+        }
+        const checks = await loadChecks(pr);
+        for (const line of viewLines(pr, region, checks)) io.out(line);
+        if (threads) for (const line of commentLines(threads)) io.out(line);
+        return 0;
+      }
+      default: {
+        const status = await pullRequestStatus(prDeps);
+        const checks = status.pr ? await loadChecks(status.pr) : null;
+        if (json) {
+          print({
+            branch: status.branch,
+            pullRequest: status.pr ? prJson(status.pr, region) : null,
+            ...(status.pr
+              ? {
+                  approvedBy: status.approvers,
+                  approvalRules: status.rules,
+                  overriddenBy: status.overrider ?? null,
+                  mergeable: status.mergeable,
+                  checks: checksJson(checks),
+                }
+              : {}),
+          });
+        } else for (const line of statusLines(status, region, checks)) io.out(line);
+        return 0;
+      }
     }
+  } catch (error) {
+    // Lets a script pick one of them (spec: 出力と終了コード).
+    if (json && error instanceof AmbiguousPullRequestError) {
+      print({ ambiguous: true, pullRequests: error.candidates.map((pr) => prJson(pr, region)) });
+    }
+    throw error;
   }
 }
 
@@ -962,6 +995,7 @@ async function runTop(top: TopStart, deps: Deps): Promise<number> {
           me,
           // Nothing to watch: the home opens on the repository picker.
           initial: watchedRepositories(top.flagRepo, config, cloneRepo),
+          cloneRepo,
           ci: homeCi,
         });
       })),
@@ -1103,13 +1137,76 @@ function ciClient(deps: Deps, region: string | Promise<string>, profile: string 
   );
 }
 
-/** Opening a PR in any review screen counts as reading it on the home screen. */
+/** What a review screen shows of a PR counts as read on the home screen. */
 function markSeenFor(state: LocalState, region: string | Promise<string>) {
-  return (pr: SeenPr) => {
+  return (pr: SeenPr, at: Date, replaces?: SeenPr) => {
     // The read mark only feeds home's ● marker; failing to save it is not an error.
-    void (async () => markSeenIn(state, await region, pr, new Date()))().catch(() => {});
+    void (async () => markSeenIn(state, await region, pr, at, replaces))().catch(() => {});
   };
 }
+
+/**
+ * The user's own write moves lastActivityDate too. When the PR, as read before
+ * the write, was not unread, marks it read up to the date read back right after
+ * the write, so it does not come back unread; when it was, someone else's
+ * activity is still unread, and stays so (spec: 未読).
+ */
+async function markOwnWrite(
+  api: CodeCommitApi,
+  state: LocalState,
+  region: string,
+  before: PullRequest | undefined,
+) {
+  if (!before) return;
+  // As for markSeenFor: a failed read or save only leaves the PR unread.
+  try {
+    const me = await resolveMe(api, state.identity);
+    if (isUnread(before, lastSeen(await state.seen.all(), region, before), me)) return;
+    const [after] = await api.getPullRequests([before.id], 1);
+    if (after) await markSeenIn(state, region, after, after.lastActivityDate);
+  } catch {}
+}
+
+/**
+ * spec: PR の再オープン. The new PR has a new id, so the closed PR's drafts move
+ * to it, or to the open PR from the same branches. A new PR also takes the
+ * closed one's read mark: read up to its lastActivityDate when nothing on the
+ * closed PR was unread, else the old mark, so it stays unread. Answers what to
+ * tell the user. A failure leaves the drafts where they were and does not
+ * fail the reopen, which has happened.
+ */
+async function carryReopened(
+  api: CodeCommitApi,
+  state: LocalState,
+  region: string,
+  { kind, pr, from }: ReopenResult,
+): Promise<string | undefined> {
+  let told: string | undefined;
+  try {
+    const carried = await carryDrafts(
+      draftStorage(state.drafts, region),
+      draftKeyOf(from),
+      draftKeyOf(pr),
+      from.id,
+    );
+    if (carried.carried > 0) told = describeCarried(carried, from.id, pr.id);
+  } catch (error) {
+    told = `The drafts of #${from.id} were not moved to #${pr.id}: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  if (kind === "reopened") {
+    // As for markSeenFor: a failed read or save only leaves the PR unread.
+    try {
+      const seenAt = lastSeen(await state.seen.all(), region, from);
+      if (seenAt !== undefined) {
+        const unread = isUnread(from, seenAt, await resolveMe(api, state.identity));
+        await markSeenIn(state, region, pr, unread ? seenAt : pr.lastActivityDate, from);
+      }
+    } catch {}
+  }
+  return told;
+}
+
+const draftKeyOf = (pr: PullRequest) => draftKey({ pullRequestId: pr.id, authorArn: pr.authorArn });
 
 /** drafts.json for the PRs of an account whose region is still being resolved. */
 function draftsIn(state: LocalState, region: Promise<string>): DraftStorage {
