@@ -1,6 +1,7 @@
 import { Box, Text } from "ink";
 import React from "react";
 import type { ConflictSummary, MergeStrategy } from "../../core/review.js";
+import { printable } from "../../core/text.js";
 import { useKeys } from "../hooks/useKeys.js";
 
 export function ConflictDisplay({
@@ -26,7 +27,7 @@ export function ConflictDisplay({
           </Text>
           <Text> </Text>
           {conflictFiles.map((file) => (
-            <Text key={file}> {file}</Text>
+            <Text key={file}> {printable(file)}</Text>
           ))}
           <Text> </Text>
           <Text>Resolve conflicts before merging.</Text>
