@@ -28,7 +28,7 @@ describe("reviewing a colleague's PR", () => {
 
     // The cursor starts on the file header; four rows down is the added line 2.
     await t.press("j", "j", "j", "j");
-    expect(t.lines()[t.rowOf("+export const b = 3;")]).toMatch(/^ >/);
+    expect(t.screen()).toMatch(/^ > +2 │ \+export const b = 3;$/m);
     await t.press("C");
     await t.waitFor("Inline comment on src/app.ts:2");
     await t.write("Why 3?");
@@ -168,8 +168,9 @@ describe("typing into the comment box", () => {
   });
 
   // Known bug #137: more than 8 characters and Enter in one read count as a paste,
-  // and the Enter becomes a space. Flip to `it` with the fix.
-  it.fails("takes an Enter typed straight after the text, in the same read (#137)", async () => {
+  // and the Enter becomes a space. This pins the bug down; the fix makes it fail,
+  // and then it becomes "posts on an Enter typed in the same read".
+  it("takes an Enter in the same read as the text as a space, a known bug (#137)", async () => {
     const w = world();
     const id = await colleaguePr(w);
     const t = w.open(["pr", "view", id, "--repo", "demo"]);
@@ -177,8 +178,12 @@ describe("typing into the comment box", () => {
     await t.press("c");
     await t.waitFor("New Comment:");
     await t.write("typed ahead\r");
-    await t.waitFor("Comments (1):", 3000);
-    expect((await w.comments(id)).map((c) => c.content)).toEqual(["typed ahead"]);
+    await t.waitFor("> typed ahead");
+    await t.settle(500);
+    expect(t.screen()).toContain("New Comment:");
+    expect(await w.comments(id)).toEqual([]);
+    await t.press(KEY.ctrlC);
+    await t.waitForExit();
   });
 
   it("types q into the box instead of quitting, and Ctrl+C still quits", async () => {

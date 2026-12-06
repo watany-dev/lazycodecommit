@@ -31,10 +31,10 @@ Nothing reaches AWS, `~/.aws`, `~/.config/lazycc` or git's global config.
 | `browse.e2e.test.ts` | Folders, files and back; `b` to another branch; scrolling a long file; a missing path |
 | `terminal.e2e.test.ts` | Resizing; the review screen within 80x24; escapes in titles, descriptions, file names and commit messages never reach the terminal (no retitle, clear or cursor move); credential and network errors before the first screen; the cursor and synchronized output restored on `q` and Ctrl+C; plain output off a terminal |
 
-Known bugs are scenarios marked `it.fails` with the issue number: they pass
-while the bug is there and fail once it is fixed, so the fix flips them to `it`.
-Now: #137 (Enter typed in the same read as the text) and #140 (no redraw on
-resize until a key).
+A known bug is pinned by a scenario named "a known bug (#issue)" that asserts
+today's wrong behavior: it fails once the bug is fixed, and the fix rewrites it
+to assert the right one. Now: #137 (Enter typed in the same read as the text)
+and #140 (no redraw on resize until a key).
 
 ## Writing a scenario
 

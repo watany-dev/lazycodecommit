@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import xterm from "@xterm/headless";
 
@@ -15,14 +16,14 @@ export const KEY = {
   ctrlC: "\x03",
 } as const;
 
-export type Match = string | RegExp | ((screen: string) => boolean);
+type Match = string | RegExp | ((screen: string) => boolean);
 
-export interface Exit {
+interface Exit {
   readonly code: number | null;
   readonly signal: NodeJS.Signals | null;
 }
 
-export interface TtyOptions {
+interface TtyOptions {
   readonly command: string;
   readonly args: readonly string[];
   readonly env: NodeJS.ProcessEnv;
@@ -64,12 +65,19 @@ export class Tty {
     );
     let stderr = "";
     this.child.stderr?.on("data", (d: Buffer) => (stderr += d));
+    // A read can end inside a character: the decoder keeps its first bytes for the next one.
+    const decoder = new StringDecoder("utf8");
     this.child.stdout?.on("data", (d: Buffer) => {
-      this.raw += d.toString("utf8");
+      this.raw += decoder.write(d);
       const bytes = new Uint8Array(d);
       this.parsed = this.parsed.then(() => new Promise((r) => this.term.write(bytes, r)));
     });
+    // A write after the program ended fails with EPIPE; the exit says why.
+    this.child.stdin?.on("error", () => {});
     this.exited = new Promise((resolve) => {
+      this.child.on("error", (e) => {
+        stderr += `${e.message} (python3 runs the pseudo-terminal)`;
+      });
       this.child.on("close", (code, signal) => {
         if (stderr) this.raw += `\n[pty stderr] ${stderr}`;
         this.exit = { code, signal };
@@ -105,11 +113,6 @@ export class Tty {
     return Array.from({ length: this.term.rows }, (_, i) => i).filter(
       (i) => buffer.getLine(buffer.viewportY + i)?.isWrapped,
     );
-  }
-
-  /** The row the text first appears on, or -1. */
-  rowOf(text: string): number {
-    return this.lines().findIndex((l) => l.includes(text));
   }
 
   /**

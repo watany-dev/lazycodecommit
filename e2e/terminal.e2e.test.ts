@@ -37,7 +37,7 @@ describe("resizing the terminal", () => {
   it("fits the PR list to a smaller terminal, header and cursor in view, and back", async () => {
     const w = world();
     const t = await shrunk(w);
-    // A key draws the new size today; #140 is the redraw without one, below.
+    // A key draws the new size today (#140, below).
     await t.press("j", "k");
     await t.waitFor((s) => header(s).includes("lazycc — demo"));
     expect(t.wrappedRows()).toEqual([]);
@@ -52,11 +52,17 @@ describe("resizing the terminal", () => {
     expect((await t.waitForExit()).code).toBe(0);
   });
 
-  // Known bug #140: nothing is redrawn until the next key. Flip to `it` with the fix.
-  it.fails("redraws for the new size without waiting for a key (#140)", async () => {
+  // Known bug #140: nothing is redrawn until the next key. This pins the bug down;
+  // the fix makes it fail, and then it becomes "redraws without a key".
+  it("is not redrawn for the new size until a key, a known bug (#140)", async () => {
     const w = world();
     const t = await shrunk(w);
-    await t.waitFor((s) => header(s).includes("lazycc — demo"), 3000);
+    await t.settle(1000);
+    expect(header(t.screen())).not.toContain("lazycc — demo");
+    await t.press("j");
+    await t.waitFor((s) => header(s).includes("lazycc — demo"));
+    await t.press("q");
+    await t.waitForExit();
   });
 
   it("keeps the review screen's header in view at 80x24, also at the end of a long diff", async () => {
