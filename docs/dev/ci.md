@@ -2,7 +2,8 @@
 
 `bun run ci` is the pre-push gate and runs what CI runs: oxlint, biome,
 `tsc --noEmit`, knip, `bun audit`, Vitest with the coverage gate (95% overall,
-80% for every file), the build, `scripts/pack-smoke.sh`, `scripts/startup.mjs`,
+80% for every file), the build, the end-to-end scenarios on a pseudo-terminal
+([e2e.md](e2e.md)), `scripts/pack-smoke.sh`, `scripts/startup.mjs`,
 then actionlint, zizmor and Semgrep (through `uvx`; zizmor's online audits need
 `GH_TOKEN`, Semgrep downloads its rules from semgrep.dev).
 
@@ -35,6 +36,7 @@ input can observe are recorded in `mutator.accepted.json` with
 | `Lint (oxlint, biome, tsc, knip)`        | Lint, format, types, unused exports and dependencies                                                                                       |
 | `Audit (bun audit)`                      | Known advisories in dependencies; also runs daily                                                                                          |
 | `Test (ubuntu-24.04)`, `Test (macos-15)` | Vitest with the coverage gate, on Node 22 (Vitest runs on Node.js, and 22 is the oldest it supports)                                      |
+| `E2E (ubuntu-24.04)`, `E2E (macos-15)`   | The built CLI on a pseudo-terminal through whole scenarios (review, home, branches, browse, resize, escapes) against the stand-in CodeCommit ([e2e.md](e2e.md)) |
 | `Package`                                | `bun run build` and `npm pack`; uploads the tarball                                                                                        |
 | `Node 20` … `Node 26`                    | Installs that tarball with npm on plain Node.js, runs both bins, runs `pr list` from it against a stand-in CodeCommit endpoint (the SDK chunk), `pr view` with a `ci` config against stand-in CodeBuild and CodePipeline (the CI chunk), `pr create --dry-run` in a throwaway clone with a CodeCommit origin (git), two `status` runs at once against a held and a stale lock (state files), and opens the review screen on a pseudo-terminal, types a key burst and a character split across two reads, and quits (the TUI chunk and raw stdin), checks `dist/THIRD_PARTY_LICENSES.txt` ships, gates cold start (median of 15 `--version` runs) at the spec's 300 ms, and fails if the files every command loads contain Ink or React |
 | `Workflow lint (actionlint)`, `Zizmor`   | Workflow correctness and security; zizmor findings fail the job in its log                                                                 |
