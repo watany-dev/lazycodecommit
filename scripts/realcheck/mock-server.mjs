@@ -33,16 +33,39 @@ let lag = 0;
 const now = () => Date.now() / 1000 - lag;
 const b64 = (buf) => Buffer.from(buf).toString("base64");
 const strip = (ref) => ref.replace("refs/heads/", "");
+const glob = (pattern, text) =>
+  new RegExp(
+    `^${pattern
+      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+      .replaceAll("*", ".*")
+      .replaceAll("?", ".")}$`,
+  ).test(text);
+
+/**
+ * Approval pool matching as the AWS CLI reference describes it: the short form
+ * counts user/[path/]<name> and federated-user/<name>, and reaches a role
+ * session only through a wildcard name (#153).
+ */
+function inPool(member, arn) {
+  if (member.startsWith("arn:")) return glob(member, arn);
+  const [, account, name] = /^CodeCommitApprovers:(\d+):(.+)$/.exec(member) ?? [];
+  const parts = arn.split(":");
+  if (!name || parts[4] !== account) return false;
+  const [type, ...rest] = parts[5].split("/");
+  if (type === "assumed-role") return /[*?]/.test(name) && glob(name, rest.at(-1));
+  return (type === "user" || type === "federated-user") && glob(name, rest.at(-1));
+}
+
 /** A PR as CodeCommit returns it, without the mock's bookkeeping. */
 const view = (pr) => {
-  const {
-    events: _events,
-    approvals: _approvals,
-    rules: _rules,
-    override: _override,
-    ...rest
-  } = pr;
-  return rest;
+  const { events: _events, approvals: _approvals, rules, override: _override, ...rest } = pr;
+  return {
+    ...rest,
+    approvalRules: [...rules].map(([approvalRuleName, { content }]) => ({
+      approvalRuleName,
+      approvalRuleContent: content,
+    })),
+  };
 };
 
 function touch(pr, type, actor) {
@@ -383,7 +406,6 @@ export function startMockServer(gitRoot, { users: callers = USERS } = {}) {
         lastActivityDate: now(),
         revisionId: randomUUID(),
         clientRequestToken: randomUUID(),
-        approvalRules: [],
         pullRequestTargets: [
           {
             repositoryName,
@@ -423,7 +445,9 @@ export function startMockServer(gitRoot, { users: callers = USERS } = {}) {
     EvaluatePullRequestApprovalRules({ pullRequestId, revisionId }) {
       const pr = prOf(pullRequestId);
       const rules = [...pr.rules];
-      const met = ([, needed]) => pr.approvals.size >= needed;
+      const met = ([, { needed, pool }]) =>
+        [...pr.approvals].filter((arn) => !pool || pool.some((m) => inPool(m, arn))).length >=
+        needed;
       const notSatisfied = rules.filter((r) => !met(r)).map(([name]) => name);
       const overridden = pr.override !== null;
       return {
@@ -438,8 +462,12 @@ export function startMockServer(gitRoot, { users: callers = USERS } = {}) {
     },
     CreatePullRequestApprovalRule({ pullRequestId, approvalRuleName, approvalRuleContent }, c) {
       const pr = prOf(pullRequestId);
-      const needed = JSON.parse(approvalRuleContent).Statements?.[0]?.NumberOfApprovalsNeeded ?? 1;
-      pr.rules.set(approvalRuleName, needed);
+      const st = JSON.parse(approvalRuleContent).Statements?.[0];
+      pr.rules.set(approvalRuleName, {
+        needed: st?.NumberOfApprovalsNeeded ?? 1,
+        pool: st?.ApprovalPoolMembers,
+        content: approvalRuleContent,
+      });
       touch(pr, "PULL_REQUEST_APPROVAL_RULE_CREATED", c.caller.arn);
       return { approvalRule: { approvalRuleName, approvalRuleContent } };
     },
