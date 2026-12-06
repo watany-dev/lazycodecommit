@@ -364,7 +364,7 @@ describe("ActivityTimeline", () => {
     );
     const screen = render(<ActivityTimeline {...defaultProps} events={events} />);
     Object.defineProperty(screen.stdout, "rows", { value: 12, configurable: true });
-    screen.rerender(<ActivityTimeline {...defaultProps} events={[...events]} />);
+    screen.stdout.emit("resize");
     await vi.waitFor(() => expect(screen.lastFrame()!.split("\n").length).toBeLessThanOrEqual(12));
     expect(screen.lastFrame()).toContain("> 📝");
     for (let i = 0; i < 49; i++) screen.stdin.write("j");
@@ -380,9 +380,7 @@ describe("ActivityTimeline", () => {
     );
     Object.defineProperty(screen.stdout, "rows", { value: 12, configurable: true });
     Object.defineProperty(screen.stdout, "columns", { value: 80, configurable: true });
-    screen.rerender(
-      <ActivityTimeline {...defaultProps} pullRequestTitle={long} events={[...events]} />,
-    );
+    screen.stdout.emit("resize");
     await settle();
     const rows = screen.lastFrame()!.split("\n");
     expect(rows.length).toBeLessThanOrEqual(12);

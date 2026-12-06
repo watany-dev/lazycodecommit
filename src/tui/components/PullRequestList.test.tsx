@@ -536,6 +536,21 @@ describe("PullRequestList", () => {
     for (const row of rows) expect(stringWidth(row)).toBeLessThanOrEqual(80);
     expect(screen.lastFrame()).toMatch(/> #2 /);
   });
+  it("redraws for a smaller terminal on a resize, without a key (#140)", async () => {
+    const many = Array.from({ length: 25 }, (_, i) => ({
+      ...pullRequests[0]!,
+      pullRequestId: String(i + 1),
+    }));
+    const screen = render(<PullRequestList {...defaultProps} pullRequests={many} />);
+    await settle();
+    expect(screen.lastFrame()!.split("\n").length).toBeGreaterThan(14);
+    Object.defineProperty(screen.stdout, "rows", { value: 14, configurable: true });
+    screen.stdout.emit("resize");
+    await settle();
+    const rows = screen.lastFrame()!.split("\n");
+    expect(rows.length).toBeLessThanOrEqual(14);
+    expect(screen.lastFrame()).toContain("my-service");
+  });
   describe("from mutation testing", () => {
     const third = {
       pullRequestId: "44",

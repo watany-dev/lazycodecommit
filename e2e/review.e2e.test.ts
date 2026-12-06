@@ -35,6 +35,9 @@ describe("reviewing a colleague's PR", () => {
     await t.waitFor("> Why 3?");
     await t.press(KEY.enter);
     await t.waitFor("💬 alice: Why 3?");
+    // The comment shows once reloaded, but the box stays open, taking keys,
+    // until the post has also marked it read, a later AWS call.
+    await t.waitForGone("Inline comment on");
 
     await t.press("j", "R");
     await t.waitFor("Replying to alice: Why 3?");
@@ -42,6 +45,7 @@ describe("reviewing a colleague's PR", () => {
     await t.waitFor("> Never mind, I see.");
     await t.press(KEY.enter);
     await t.waitFor("└ alice: Never mind, I see.");
+    await t.waitForGone("Replying to alice");
 
     // The cursor is still on the comment: react with the picker's first reaction.
     await t.press("g");

@@ -1,9 +1,10 @@
-import { Box, Text, useStdout } from "ink";
+import { Box, Text } from "ink";
 import React, { memo, useEffect, useMemo, useState } from "react";
 import type { PrActivityEvent } from "../../core/review.js";
 import { shortArn } from "../../core/text.js";
 import { useKeys } from "../hooks/useKeys.js";
 import { useQuit } from "../hooks/useQuit.js";
+import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { formatRelativeDate } from "../utils/formatDate.js";
 
 /** The title and key lines, each with a blank row above the list or below it. */
@@ -29,8 +30,8 @@ export function ActivityTimeline({
   onBack,
 }: Props) {
   const [cursorIndex, setCursorIndex] = useState(0);
-  const { stdout } = useStdout();
-  const visibleCount = Math.max((stdout.rows || 24) - CHROME_LINES, 3);
+  const terminal = useTerminalSize();
+  const visibleCount = Math.max(terminal.rows - CHROME_LINES, 3);
 
   // A retry after an expired page token starts the list over, shorter.
   useEffect(() => {

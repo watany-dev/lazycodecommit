@@ -162,7 +162,7 @@ const CONTROL = /[\x00-\x09\x0b-\x1f\x7f-\x9f]/;
 
 describe("other people's text reaches the terminal escaped", () => {
   // #152: a file path can hold any byte but NUL and "/".
-  it.fails("in the merge dialog's conflicting files", () => {
+  it("in the merge dialog's conflicting files", () => {
     const { lastFrame } = render(
       <ConflictDisplay
         conflictSummary={{

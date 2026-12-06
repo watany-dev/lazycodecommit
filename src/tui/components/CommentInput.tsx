@@ -1,6 +1,7 @@
-import { Box, Text, useStdout } from "ink";
+import { Box, Text } from "ink";
 import React, { useState } from "react";
 import { useKeys } from "../hooks/useKeys.js";
+import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { TextField } from "./TextField.js";
 
 interface Props {
@@ -39,7 +40,7 @@ export function CommentInput({
 }: Props) {
   const [value, setValue] = useState(initialValue);
   const [cut, setCut] = useState(false);
-  const { stdout } = useStdout();
+  const terminal = useTerminalSize();
 
   useKeys((_input, key) => {
     if (error) {
@@ -101,7 +102,7 @@ export function CommentInput({
           onSubmit={handleSubmit}
           maxLength={COMMENT_MAX_LENGTH}
           // The screen's padding and the "> " take four columns.
-          window={{ width: Math.max((stdout.columns || 80) - 4, 2), rows: TEXT_ROWS }}
+          window={{ width: Math.max(terminal.columns - 4, 2), rows: TEXT_ROWS }}
         />
       </Box>
       {cut && (

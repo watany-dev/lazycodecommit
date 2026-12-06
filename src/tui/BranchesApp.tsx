@@ -1,4 +1,4 @@
-import { Box, Text, type TextProps, useApp, useStdout } from "ink";
+import { Box, Text, type TextProps, useApp } from "ink";
 import { useEffect, useState } from "react";
 import stringWidth from "string-width";
 import {
@@ -15,6 +15,7 @@ import { FilterLine, useFilter, windowStart } from "./components/FilterLine.js";
 import { HelpMenu, type HelpSection, useHelp } from "./components/Help.js";
 import { useKeys } from "./hooks/useKeys.js";
 import { useQuit } from "./hooks/useQuit.js";
+import { useTerminalSize } from "./hooks/useTerminalSize.js";
 import { isBottom, isTop } from "./listKeys.js";
 import { App as ReviewApp } from "./ReviewApp.js";
 import { type TopSwitch, topSwitch } from "./top.js";
@@ -46,7 +47,7 @@ const CHROME_LINES = 3;
 export function BranchesApp({ actions, service, start, onCreate, onSwitch }: Props) {
   const { exit } = useApp();
   const quit = useQuit();
-  const { stdout } = useStdout();
+  const terminal = useTerminalSize();
   const [table, setTable] = useState<BranchTable | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -220,9 +221,9 @@ export function BranchesApp({ actions, service, start, onCreate, onSwitch }: Pro
             text: `Enter review o new PR d delete${actions.switchBranch ? " Space switch" : ""} / filter R refresh u URL${onSwitch ? " r repositories 1 home 3 browse" : ""} q quit ? help`,
             style: { dimColor: true },
           };
-  const width = Math.max((stdout.columns || 80) - 2, 1);
+  const width = Math.max(terminal.columns - 2, 1);
   // The bottom line wraps rather than lose words: count its rows.
-  const height = Math.max((stdout.rows || 24) - CHROME_LINES - wrappedRows(bottom.text, width), 3);
+  const height = Math.max(terminal.rows - CHROME_LINES - wrappedRows(bottom.text, width), 3);
   const top = windowStart(index, height, rows.length);
   const visible = rows.slice(top, top + height);
   // From the whole table, so the columns hold still while a filter is typed.

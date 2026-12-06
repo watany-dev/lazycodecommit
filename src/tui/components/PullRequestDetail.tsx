@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import type { Approval, Difference, Evaluation, PullRequest } from "@aws-sdk/client-codecommit";
-import { Box, Text, useStdout } from "ink";
+import { Box, Text } from "ink";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { CHECK_COLOR, CHECK_MARK, type Checks, noRun } from "../../core/checks.js";
 import type { CommentDraft, DraftTarget } from "../../core/commentDrafts.js";
@@ -16,6 +16,7 @@ import type { AsyncActionState } from "../hooks/useAsyncAction.js";
 import { useAsyncDismiss } from "../hooks/useAsyncDismiss.js";
 import { useKeys } from "../hooks/useKeys.js";
 import { useQuit } from "../hooks/useQuit.js";
+import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { isBottom, isPageDown, isPageUp, isTop } from "../listKeys.js";
 import {
   buildDisplayLines,
@@ -344,7 +345,7 @@ export function PullRequestDetail({
       reactionTarget ||
       showDrafts,
   );
-  const { stdout } = useStdout();
+  const terminal = useTerminalSize();
   const hasRules =
     (approval.evaluation?.approvalRulesSatisfied?.length ?? 0) +
       (approval.evaluation?.approvalRulesNotSatisfied?.length ?? 0) >
@@ -360,7 +361,7 @@ export function PullRequestDetail({
   const conflictError =
     conflictCheckError && `Could not check for conflicts: ${conflictCheckError}`;
   // The key line and an error wrap rather than lose words: count their rows.
-  const width = Math.max((stdout.columns || 80) - 2, 1);
+  const width = Math.max(terminal.columns - 2, 1);
   // The rows around the diff: padding, the header lines, the key line, and
   // the optional rules, CI, drafts, commit and error lines.
   const chromeLines =
@@ -377,7 +378,7 @@ export function PullRequestDetail({
   // The file list takes its rows plus a title and a key line; a box or prompt
   // below the diff takes about ten more.
   const visibleLineCount = Math.max(
-    (stdout.rows || 24) -
+    terminal.rows -
       chromeLines -
       (showFileList ? Math.min(fileNames.length, FILE_LIST_ROWS) + 2 : dialogOpen ? 10 : 0),
     3,

@@ -1,4 +1,4 @@
-import { Box, Text, useApp, useStdout } from "ink";
+import { Box, Text, useApp } from "ink";
 import { useEffect, useState } from "react";
 import type { FolderEntry } from "../aws/codecommit.js";
 import { type BrowseActions, type BrowseNode, ENTRY_MARK, NotFoundError } from "../core/browse.js";
@@ -8,6 +8,7 @@ import { HelpMenu, type HelpSection, useHelp } from "./components/Help.js";
 import { TextField } from "./components/TextField.js";
 import { useKeys } from "./hooks/useKeys.js";
 import { useQuit } from "./hooks/useQuit.js";
+import { useTerminalSize } from "./hooks/useTerminalSize.js";
 import { isBottom, isPageDown, isPageUp, isTop } from "./listKeys.js";
 import { type TopSwitch, topSwitch } from "./top.js";
 import { screenErrorText } from "./utils/formatError.js";
@@ -41,7 +42,7 @@ function parentOf(path: string): string {
 export function BrowseApp({ actions, path: startPath, onSwitch }: Props) {
   const { exit } = useApp();
   const quit = useQuit();
-  const { stdout } = useStdout();
+  const terminal = useTerminalSize();
   const [ref, setRef] = useState(actions.startRef);
   const [folder, setFolder] = useState<Folder | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -57,7 +58,7 @@ export function BrowseApp({ actions, path: startPath, onSwitch }: Props) {
   const [note, setNote] = useState<Note | null>(null);
   const help = useHelp();
 
-  const height = Math.max((stdout.rows || 24) - CHROME_LINES, 3);
+  const height = Math.max(terminal.rows - CHROME_LINES, 3);
 
   /** Shows the folder or file at `path`; returns the error, already shown, when it failed. */
   async function open(
