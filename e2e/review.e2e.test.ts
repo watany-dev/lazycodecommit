@@ -170,10 +170,8 @@ describe("typing into the comment box", () => {
     expect((await w.comments(id)).map((c) => c.content)).toEqual(["!👍"]);
   });
 
-  // Known bug #137: more than 8 characters and Enter in one read count as a paste,
-  // and the Enter becomes a space. This pins the bug down; the fix makes it fail,
-  // and then it becomes "posts on an Enter typed in the same read".
-  it("takes an Enter in the same read as the text as a space, a known bug (#137)", async () => {
+  it("posts on an Enter typed ahead in the same read as the text (#137)", async () => {
+    // Keys queued over a slow link, or an IME commit and Enter, reach lazycc in one read.
     const w = world();
     const id = await colleaguePr(w);
     const t = w.open(["pr", "view", id, "--repo", "demo"]);
@@ -181,12 +179,26 @@ describe("typing into the comment box", () => {
     await t.press("c");
     await t.waitFor("New Comment:");
     await t.write("typed ahead\r");
-    await t.waitFor("> typed ahead");
-    await t.settle(500);
-    expect(t.screen()).toContain("New Comment:");
-    expect(await w.comments(id)).toEqual([]);
-    await t.press(KEY.ctrlC);
+    await t.waitFor("alice: typed ahead");
+    await t.press("q");
     await t.waitForExit();
+    expect((await w.comments(id)).map((c) => c.content)).toEqual(["typed ahead"]);
+  });
+
+  it("keeps a bracketed paste in the box, its line breaks as spaces", async () => {
+    const w = world();
+    const id = await colleaguePr(w);
+    const t = w.open(["pr", "view", id, "--repo", "demo"]);
+    await t.waitFor("+export const c = 4;");
+    await t.press("c");
+    await t.waitFor("New Comment:");
+    await t.write("\u001b[200~line one\rline two\u001b[201~");
+    await t.waitFor("> line one line two");
+    await t.press(KEY.enter);
+    await t.waitFor("alice: line one line two");
+    await t.press("q");
+    await t.waitForExit();
+    expect((await w.comments(id)).map((c) => c.content)).toEqual(["line one line two"]);
   });
 
   it("types q into the box instead of quitting, and Ctrl+C still quits", async () => {

@@ -92,7 +92,7 @@ export async function openReview(request: ReviewRequest): Promise<void> {
     <KeysProvider>
       <App service={service(request)} repository={request.repository} start={request.start} />
     </KeysProvider>,
-    { stdin: keyStream(process.stdin) },
+    { stdin: keyStream(process.stdin, process.stdout) },
   );
   await app.waitUntilExit();
 }
@@ -133,7 +133,7 @@ export async function openTop(request: TopRequest): Promise<void> {
       <QuitProvider onQuit={onQuit}>
         <KeysProvider>{node}</KeysProvider>
       </QuitProvider>,
-      { stdin: keyStream(process.stdin) },
+      { stdin: keyStream(process.stdin, process.stdout) },
     );
     await screen.waitUntilExit();
   };

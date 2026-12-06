@@ -346,6 +346,7 @@ lazycc browse は、clone していないリポジトリのツリーとファイ
 
 - CodeCommit にはまとめて提出する API がないため、下書きを作った順に PostCommentForPullRequest と PostCommentReply で 1 件ずつ投稿する。他人には 1 件ずつ届く。
 - c / C / R の入力欄で Enter は即時投稿、Tab は下書きとして保存する。
+- 先打ちや IME の確定と同時に押した Enter / Tab も、1 キーずつ打ったときと同じに扱う。貼り付けは端末の bracketed paste で見分け、改行は空白にして入力欄に入れる。bracketed paste に対応しない端末では貼り付けも 1 キーずつ届くので、改行のところで投稿される(#137)。
 - 入力欄は 10240 文字（JS の文字列長、UTF-16 単位）まで。貼り付けが上限を超えたら入る分だけ残し、切ったことを表示する。CodeCommit が何で数えるかは realcheck の comment.limit で確かめる(#99)。
 - D で下書きの一覧を開く。Enter で該当行に移る、e で編集、d で破棄(確認あり)、S でまとめて投稿(確認あり)。
 - lazycc pr drafts は同じ下書きを一覧し、--submit で S と同じ手順で投稿する。--submit 自体が明示の指示なので確認は出さない。編集と破棄は TUI だけで行う。
