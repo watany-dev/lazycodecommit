@@ -111,6 +111,9 @@ describe("processIo", () => {
       expect(interactiveWith(true, true)).toBe(true);
       expect(interactiveWith(true, false)).toBe(false);
       expect(interactiveWith(false, true)).toBe(false);
+      expect(processIo().outIsTerminal).toBe(true);
+      interactiveWith(true, false);
+      expect(processIo().outIsTerminal).toBe(false);
     } finally {
       interactiveWith(was[0], was[1]);
     }
