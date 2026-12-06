@@ -79,6 +79,7 @@ import {
   viewLines,
   where,
 } from "./format.js";
+import { ISSUE_COMMANDS, ISSUE_USAGE, runIssue } from "./issue.js";
 
 export interface Io {
   out(line: string): void;
@@ -134,6 +135,7 @@ Usage:
   lazycc pr close [<id>]
   lazycc pr reopen <id>   a new PR from a closed one's branches: CodeCommit cannot reopen
   lazycc pr edit [<id>] [-t title] [-b body | -F file]
+${ISSUE_USAGE}
   lazycc branch
   lazycc branch delete <name> [--yes]   on CodeCommit; local branches are left alone
   lazycc browse [<repo>] [--ref branch|commit] [--path path]
@@ -235,6 +237,7 @@ const COMMANDS: Record<string, { options: Options; positionals: number }> = {
     options: { ref: { type: "string" }, path: { type: "string" } },
   },
   home: { positionals: 0, options: {} },
+  ...ISSUE_COMMANDS,
 };
 
 const MERGE_FLAGS: Record<string, MergeStrategy> = {
@@ -268,7 +271,7 @@ for (const spec of Object.values(COMMANDS)) Object.assign(spec.options, REPO);
 COMMANDS["clone"] = { positionals: 2, options: { protocol: { type: "string" } } };
 COMMANDS["completion"] = { positionals: 1, options: {} };
 
-type Values = Record<string, string | boolean | undefined>;
+type Values = Record<string, string | boolean | string[] | undefined>;
 
 function parse(
   command: string,
@@ -320,12 +323,12 @@ export async function run(args: readonly string[], rawDeps: Deps): Promise<numbe
       commandArgs = args;
     } else if (noun === "home") {
       throw new UsageError("Unknown command: home");
-    } else if (noun === "pr") {
+    } else if (noun === "pr" || noun === "issue") {
       if (verb === undefined || verb === "--help" || verb === "-h") {
         io.out(USAGE);
         return verb === undefined ? 2 : 0;
       }
-      command = `pr ${verb}`;
+      command = `${noun} ${verb}`;
       commandArgs = rest;
     } else if (noun === "branch" && verb === "delete") {
       command = "branch delete";
@@ -492,6 +495,17 @@ async function runCommand(
       ...optional("profile", ctx.profile),
       ...(ctx.clone ? { git } : {}),
     });
+
+  if (command.startsWith("issue ")) {
+    return runIssue(command, values, positionals, {
+      io,
+      api,
+      repository: ctx.repository,
+      config,
+      json,
+      print,
+    });
+  }
 
   switch (command) {
     case "branch": {

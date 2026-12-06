@@ -135,6 +135,12 @@ export function fakeApi(prs: PullRequest[] = [], overrides: Partial<CodeCommitAp
     },
     getFolder: async () => undefined,
     getFile: async () => undefined,
+    createBranch: async (repo, branch, commitId) =>
+      void writes.push(`branch ${repo} ${branch} ${commitId}`),
+    createCommit: async (input) => {
+      writes.push(`commit ${input.branch} ${input.message}`);
+      return "n3wc0mm1t";
+    },
     differences: async () => [],
     blob: async () => new Uint8Array(),
     close: async (pr) => {

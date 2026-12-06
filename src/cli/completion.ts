@@ -42,6 +42,16 @@ function nouns(commands: Record<string, Options>): string[] {
   return [...new Set(Object.keys(commands).map((c) => c.split(" ")[0] as string))];
 }
 
+/** Each noun that takes a verb and is no command on its own (pr, issue), with its verbs. */
+function groups(commands: Record<string, Options>): [string, string[]][] {
+  const byNoun = new Map<string, string[]>();
+  for (const c of Object.keys(commands)) {
+    const [noun = "", verb] = c.split(" ");
+    if (verb && !(noun in commands)) byNoun.set(noun, [...(byNoun.get(noun) ?? []), verb]);
+  }
+  return [...byNoun];
+}
+
 function verbs(commands: Record<string, Options>, noun: string): string[] {
   return Object.keys(commands)
     .filter((c) => c.startsWith(`${noun} `))
@@ -89,13 +99,17 @@ function bash(commands: Record<string, Options>): string {
   if [[ $COMP_CWORD -eq 1 || $cmd == -* ]]; then
     cmd=""
     flags="${words(bareFlags(commands).flatMap(spellings))}"
-  elif [[ $cmd == pr ]]; then
+${groups(commands)
+  .map(
+    ([noun, list]) => `  elif [[ $cmd == ${noun} ]]; then
     if [[ $COMP_CWORD -eq 2 ]]; then
-      COMPREPLY=($(compgen -W "${words(verbs(commands, "pr"))}" -- "$cur"))
+      COMPREPLY=($(compgen -W "${words(list)}" -- "$cur"))
       return
     fi
-    cmd="pr \${COMP_WORDS[2]}"
-${verbNouns(commands)
+    cmd="${noun} \${COMP_WORDS[2]}"
+`,
+  )
+  .join("")}${verbNouns(commands)
   .map(
     (noun) => `  elif [[ $cmd == ${noun} ]]; then
     if [[ $COMP_CWORD -eq 2 && $cur != -* ]]; then
@@ -138,14 +152,15 @@ function fishFlag(f: Flag): string {
 const c = (condition: string, rest: string) => `complete -c lazycc -n '${condition}' ${rest}`;
 
 function fish(commands: Record<string, Options>): string {
-  const verbList = words(verbs(commands, "pr"));
   const lines = [
     "complete -c lazycc -f",
     c("__fish_use_subcommand", `-a '${words(nouns(commands))}'`),
     ...bareFlags(commands).map((f) => c("__fish_use_subcommand", fishFlag(f))),
-    c(
-      `__fish_seen_subcommand_from pr; and not __fish_seen_subcommand_from ${verbList}`,
-      `-a '${verbList}'`,
+    ...groups(commands).map(([noun, list]) =>
+      c(
+        `__fish_seen_subcommand_from ${noun}; and not __fish_seen_subcommand_from ${words(list)}`,
+        `-a '${words(list)}'`,
+      ),
     ),
   ];
   for (const noun of verbNouns(commands)) {
