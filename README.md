@@ -4,6 +4,8 @@ A daily-driver client for AWS CodeCommit: subcommands like `gh`, a TUI like
 lazygit. The command is `lazycc`. It is the successor to
 [review-codecommit](https://github.com/watany-dev/review-codecommit).
 
+![lazycc: the inbox of PRs awaiting your approval, a PR's diff, an inline comment and an approval](docs/demo.gif)
+
 ![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)
 
 > **Status: pre-release.** The package is not on npm yet, and every feature
