@@ -281,9 +281,13 @@ export function branchActions(deps: BranchDeps, region: string): BranchActions {
             // A branch only on origin is named outright: git's guess refuses
             // when another remote has a branch of the same name.
             const local = (await git.resolveCommit(`refs/heads/${row.name}`)) !== null;
+            const tracking = `refs/remotes/origin/${row.name}`;
+            // A single-branch clone lists the branch from CodeCommit without tracking it.
+            if (!local && (await git.resolveCommit(tracking)) === null)
+              await git.fetch([`+refs/heads/${row.name}:${tracking}`], { quiet: true });
             await git.switchBranch(
               row.name,
-              local ? { quiet: true } : { track: `refs/remotes/origin/${row.name}`, quiet: true },
+              local ? { quiet: true } : { track: tracking, quiet: true },
             );
           },
         }

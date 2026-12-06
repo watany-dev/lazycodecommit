@@ -341,7 +341,8 @@ describe("branchActions", () => {
         void calls.push(`fetch ${r.join(" ")} ${o?.quiet}`),
       switchBranch: async (b: string, o?: { quiet?: boolean; track?: string }) =>
         void calls.push(`switch ${b} ${o?.quiet} ${o?.track}`),
-      resolveCommit: async (ref: string) => (ref === "refs/heads/x" ? "t" : null),
+      resolveCommit: async (ref: string) =>
+        ref.endsWith("/x") || ref.endsWith("origin/y") ? "t" : null,
     };
     const actions = branchActions(deps({ git }), "us-west-2");
     expect(actions.repository).toBe("demo");
@@ -375,6 +376,47 @@ describe("branchActions", () => {
       await actions.switchBranch?.({ name: "topic", isDefault: false, tip: "t", state: "none" });
       expect(await git.currentBranch()).toBe("topic");
       expect(sh(work, "config", "branch.topic.remote").trim()).toBe("origin");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("fetches a branch a single-branch clone does not track before switching to it", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "lazycc-branch-")));
+    try {
+      const bare = join(dir, "origin.git");
+      sh(dir, "init", "-q", "--bare", "-b", "main", bare);
+      const work = join(dir, "work");
+      sh(dir, "init", "-q", "-b", "main", work);
+      sh(
+        work,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@e",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "i",
+      );
+      sh(work, "push", "-q", bare, "main", "main:feature");
+      sh(dir, "clone", "-q", "--depth", "1", `file://${bare}`, "shallow");
+      const clone = join(dir, "shallow");
+      const actions = branchActions(
+        {
+          api: fakeApi(),
+          git: createGit(clone),
+          ctx: { repository: "demo", clone: { root: clone } },
+          config: {},
+        },
+        "us-west-2",
+      );
+      const tip = sh(bare, "rev-parse", "feature").trim();
+      await actions.switchBranch?.({ name: "feature", isDefault: false, tip, state: "none" });
+      expect(sh(clone, "branch", "--show-current").trim()).toBe("feature");
+      expect(sh(clone, "rev-parse", "HEAD").trim()).toBe(tip);
+      expect(sh(clone, "config", "branch.feature.merge").trim()).toBe("refs/heads/feature");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
