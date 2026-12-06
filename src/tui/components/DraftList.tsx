@@ -6,6 +6,7 @@ import { useKeys } from "../hooks/useKeys.js";
 import { useQuit } from "../hooks/useQuit.js";
 import { CommentInput } from "./CommentInput.js";
 import { ConfirmPrompt } from "./ConfirmPrompt.js";
+import { windowStart } from "./FilterLine.js";
 
 export interface DraftSubmitState {
   readonly isProcessing: boolean;
@@ -25,6 +26,8 @@ interface Props {
   onPostAnyway: (id: string) => void;
   onJump: (draft: CommentDraft) => void;
   onClose: () => void;
+  /** The rows the box may take; the list scrolls within them. */
+  rows?: number;
 }
 
 // The prompts here only ask; the work and its errors show in the list.
@@ -40,12 +43,18 @@ export function DraftList({
   onPostAnyway,
   onJump,
   onClose,
+  rows = Infinity,
 }: Props) {
   const [cursor, setCursor] = useState(0);
   const [mode, setMode] = useState<"list" | "edit" | "discard" | "submit">("list");
   const [notice, setNotice] = useState<string | null>(null);
   const selected = drafts[cursor];
   const postable = drafts.filter((d) => d.problem?.kind !== "moved").length;
+  // Three rows are the title, the key line and a notice; a draft with a problem takes two.
+  const perDraft = drafts.some((d) => d.problem) ? 2 : 1;
+  // While editing, the comment box takes the rows: only the draft being edited stays.
+  const height = mode === "edit" ? 1 : Math.max(Math.floor((rows - 3) / perDraft), 1);
+  const top = windowStart(cursor, height, drafts.length);
 
   useEffect(() => {
     setCursor((c) => Math.max(0, Math.min(c, drafts.length - 1)));
@@ -97,14 +106,14 @@ export function DraftList({
       {drafts.length === 0 && (
         <Text dimColor>No drafts. Press Tab in a comment box to keep one.</Text>
       )}
-      {drafts.map((d, i) => (
+      {drafts.slice(top, top + height).map((d, i) => (
         <Box key={d.id} flexDirection="column">
-          <Text>
-            {i === cursor ? "> " : "  "}
+          <Text wrap="truncate">
+            {i + top === cursor ? "> " : "  "}
             <Text dimColor>{where(d)}</Text> {firstLine(d.content)}
           </Text>
           {d.problem && (
-            <Text color={d.problem.kind === "failed" ? "red" : "yellow"}>
+            <Text color={d.problem.kind === "failed" ? "red" : "yellow"} wrap="truncate">
               {"    "}
               {problemLabel(d)}: {printable(d.problem.message)}
             </Text>

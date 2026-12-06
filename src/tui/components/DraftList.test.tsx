@@ -12,7 +12,7 @@ const IDLE: DraftSubmitState = {
   clearError: () => {},
 };
 
-function show(drafts: CommentDraft[], submit: DraftSubmitState = IDLE) {
+function show(drafts: CommentDraft[], submit: DraftSubmitState = IDLE, rows?: number) {
   const props = {
     onSubmit: vi.fn(),
     onEdit: vi.fn(),
@@ -21,7 +21,9 @@ function show(drafts: CommentDraft[], submit: DraftSubmitState = IDLE) {
     onJump: vi.fn(),
     onClose: vi.fn(),
   };
-  const app = render(<DraftList drafts={drafts} submit={submit} {...props} />);
+  const app = render(
+    <DraftList drafts={drafts} submit={submit} {...props} {...(rows ? { rows } : {})} />,
+  );
   return { ...app, ...props };
 }
 
@@ -167,5 +169,20 @@ describe("DraftList, from mutation testing", () => {
     const t = show([before], { ...IDLE, isProcessing: true, progress: { done: 0, total: 1 } });
     await press(t, "D");
     expect(t.onClose).not.toHaveBeenCalled();
+  });
+
+  // #159
+  it("scrolls in the rows it has, keeping the cursor in view", async () => {
+    const many = Array.from({ length: 30 }, (_, i) =>
+      newDraft(`draft ${i}`, { kind: "general" }, commits),
+    );
+    const t = show(many, IDLE, 10);
+    expect(t.lastFrame()?.split("\n")).toHaveLength(9);
+    expect(t.lastFrame()).toContain("draft 6");
+    expect(t.lastFrame()).not.toContain("draft 7");
+    await press(t, ...Array.from({ length: 10 }, () => "j"));
+    await vi.waitFor(() => expect(t.lastFrame()).toContain("> [comment] draft 10"));
+    expect(t.lastFrame()).not.toContain("draft 3\n");
+    expect(t.lastFrame()?.split("\n")).toHaveLength(9);
   });
 });

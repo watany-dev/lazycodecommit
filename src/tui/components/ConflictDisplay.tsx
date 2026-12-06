@@ -7,10 +7,13 @@ import { useKeys } from "../hooks/useKeys.js";
 export function ConflictDisplay({
   conflictSummary,
   strategy,
+  rows = Infinity,
   onDismiss,
 }: {
   conflictSummary: ConflictSummary;
   strategy: MergeStrategy;
+  /** The rows the box may take; files past them are counted, not listed. */
+  rows?: number;
   onDismiss: () => void;
 }) {
   useKeys(() => {
@@ -18,6 +21,9 @@ export function ConflictDisplay({
   });
 
   const { conflictCount, conflictFiles } = conflictSummary;
+  // Five rows are the title, the blank lines, the advice and the key line.
+  const room = Math.max(rows - 5, 1);
+  const shown = conflictFiles.length > room ? conflictFiles.slice(0, room - 1) : conflictFiles;
   return (
     <Box flexDirection="column">
       {conflictCount > 0 ? (
@@ -26,9 +32,15 @@ export function ConflictDisplay({
             ✗ Cannot merge: {conflictCount} conflicting file{conflictCount !== 1 ? "s" : ""}
           </Text>
           <Text> </Text>
-          {conflictFiles.map((file) => (
-            <Text key={file}> {printable(file)}</Text>
+          {shown.map((file) => (
+            // Cut at the start: the file name is the part to keep.
+            <Box key={file} paddingLeft={1}>
+              <Text wrap="truncate-start">{printable(file)}</Text>
+            </Box>
           ))}
+          {shown.length < conflictFiles.length && (
+            <Text dimColor> and {conflictFiles.length - shown.length} more</Text>
+          )}
           <Text> </Text>
           <Text>Resolve conflicts before merging.</Text>
         </>

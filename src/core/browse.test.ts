@@ -179,7 +179,7 @@ describe("openPath", () => {
       },
     });
     await expect(openPath("fc9417b", "", d)).rejects.toThrow(
-      "demo has no commit fc9417b. CodeCommit takes only full 40-character commit IDs.",
+      "demo has no branch fc9417b. For a commit, CodeCommit takes only full 40-character IDs.",
     );
     await expect(openPath("fc9417b0", "", d)).rejects.toThrow("takes only full 40-character");
     await expect(openPath("f".repeat(40), "", d)).rejects.toThrow(
@@ -214,6 +214,17 @@ describe("browseConsoleUrl", () => {
       `https://us-east-1.console.aws.amazon.com/codesuite/codecommit/repositories/demo/browse/${commit}/--/?region=us-east-1`,
     );
   });
+
+  // #156
+  it("takes a hex-looking name as a branch when it is one", () => {
+    const branches = new Set(["1234567", "deadbeef"]);
+    expect(browseConsoleUrl("us-east-1", "demo", "1234567", "src", branches)).toContain(
+      "/browse/refs/heads/1234567/--/src",
+    );
+    expect(browseConsoleUrl("us-east-1", "demo", "cafe1234", "", branches)).toContain(
+      "/browse/cafe1234/--/",
+    );
+  });
 });
 
 describe("browseActions", () => {
@@ -232,6 +243,27 @@ describe("browseActions", () => {
     await expect(browseActions(d, "us-east-1")).rejects.toThrow(
       "demo has no default branch yet (is it empty?). Pass --ref.",
     );
+  });
+
+  // #156
+  it("looks up the branches before writing a URL for a hex-looking ref", async () => {
+    const d = deps({ listBranches: async () => ["main", "1234567"] });
+    const actions = await browseActions(d, "us-east-1", "1234567");
+    await actions.open("1234567", "");
+    expect(actions.consoleUrl("1234567", "")).toContain("/browse/refs/heads/1234567/--/");
+    await actions.open("cafe1234", "");
+    expect(actions.consoleUrl("cafe1234", "")).toContain("/browse/cafe1234/--/");
+  });
+
+  it("still opens a hex-looking ref when the branches cannot be listed", async () => {
+    const d = deps({
+      listBranches: async () => {
+        throw Object.assign(new Error("denied"), { name: "AccessDeniedException" });
+      },
+    });
+    const actions = await browseActions(d, "us-east-1", "cafe1234");
+    expect((await actions.open("cafe1234", "")).kind).toBe("folder");
+    expect(actions.consoleUrl("cafe1234", "")).toContain("/browse/cafe1234/--/");
   });
 
   it("skips the default branch lookup when a ref is given", async () => {

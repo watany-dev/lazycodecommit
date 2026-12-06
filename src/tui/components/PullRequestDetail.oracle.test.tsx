@@ -112,7 +112,7 @@ describe("the review screen fits an 80x24 terminal with a box open", () => {
   });
 
   // #151
-  it.fails("with many conflicting files in the merge dialog", async () => {
+  it("with many conflicting files in the merge dialog", async () => {
     const conflictFiles = Array.from({ length: 40 }, (_, i) => `src/${"d".repeat(70)}/file${i}.ts`);
     const screen = renderDetail({
       merge: {
@@ -128,7 +128,7 @@ describe("the review screen fits an 80x24 terminal with a box open", () => {
   });
 
   // #159
-  it.fails("with many drafts in the draft list", async () => {
+  it("with many drafts in the draft list", async () => {
     const list = Array.from({ length: 30 }, (_, i) => ({
       id: `d${i}`,
       token: "t",
@@ -153,6 +153,9 @@ describe("the review screen fits an 80x24 terminal with a box open", () => {
     };
     const screen = renderDetail({ drafts });
     await press(screen, "j", "D");
+    expectFits(screen.lastFrame()!);
+    await press(screen, "e");
+    await vi.waitFor(() => expect(screen.lastFrame()).toContain("Edit draft:"));
     expectFits(screen.lastFrame()!);
   });
 });
