@@ -18,15 +18,16 @@ permission.
 | --- | --- |
 | `lazycc`, `lazycc status` | `ListPullRequests`, `GetPullRequest`, `GetPullRequestApprovalStates`, `EvaluatePullRequestApprovalRules`, `GetMergeConflicts`; the repository picker adds `ListRepositories` |
 | `pr list` | `ListPullRequests`, `GetPullRequest` |
-| `pr view` and the review screen (reading) | `ListPullRequests` (without an id), `GetPullRequest`, `GetCommit`, `GetDifferences`, `GetBlob`, `GetCommentsForPullRequest`, `GetCommentReactions`, `DescribePullRequestEvents`, `GetPullRequestApprovalStates`, `EvaluatePullRequestApprovalRules`, `GetMergeConflicts`; inside a clone, `GitPull` to fetch the PR's branches |
+| `pr view` and the review screen (reading) | `ListPullRequests` (without an id), `GetPullRequest`, `GetCommit`, `GetDifferences`, `GetBlob`, `GetCommentsForPullRequest`, `GetCommentReactions`, `DescribePullRequestEvents`, `GetPullRequestApprovalStates`, `EvaluatePullRequestApprovalRules`, `GetMergeConflicts`, and `GetPullRequestOverrideState` when the rules are overridden; inside a clone, `GitPull` to fetch the PR's branches |
 | `pr diff` | `GetPullRequest` (`ListPullRequests` without an id); `GetDifferences`, `GetBlob` outside a clone, or when the clone lacks the PR's commits |
-| `pr status` | `ListPullRequests`, `GetPullRequest`, `GetPullRequestApprovalStates`, `EvaluatePullRequestApprovalRules`, `GetMergeConflicts` |
+| `pr status` | `ListPullRequests`, `GetPullRequest`, `GetPullRequestApprovalStates`, `EvaluatePullRequestApprovalRules`, `GetMergeConflicts`; `GetPullRequestOverrideState` when the rules are overridden (without it, the name of who overrode is left out) |
 | `pr create` | `GetRepository` (without `--base`), `ListPullRequests`, `GetPullRequest`, `CreatePullRequest`; `GitPush` when it pushes; `GetBranch` outside a clone, or when the branch has no local copy |
 | `pr checkout` | `GetPullRequest`, `GitPull` |
 | `pr view --comments` | `pr view`'s, and `GetCommentsForPullRequest` |
 | `pr comment` | `GetPullRequest` (`ListPullRequests` without an id), `PostCommentForPullRequest`; with `--reply-to`, `--edit` or `--delete`, `GetCommentsForPullRequest` and one of `PostCommentReply`, `UpdateComment`, `DeleteCommentContent` |
 | `pr drafts` | `GetPullRequest` (`ListPullRequests` without an id); `--submit` adds `GetDifferences`, `GetBlob` (outside a clone, or when git cannot read them), `PostCommentForPullRequest`, `PostCommentReply` |
 | `pr approve` | `GetPullRequest` (`ListPullRequests` without an id), `UpdatePullRequestApprovalState` |
+| `pr override` | `GetPullRequest` (`ListPullRequests` without an id), `EvaluatePullRequestApprovalRules`, `OverridePullRequestApprovalRules` |
 | `pr merge` | `GetPullRequest` (`ListPullRequests` without an id), one of `MergePullRequestByFastForward`, `MergePullRequestBySquash`, `MergePullRequestByThreeWay` |
 | `pr close` | `GetPullRequest` (`ListPullRequests` without an id), `UpdatePullRequestStatus` |
 | `pr reopen`, and `x` on a closed PR in the review screen | `GetPullRequest`, `ListPullRequests`, `GetBranch`, `CreatePullRequest` |
@@ -38,7 +39,7 @@ permission.
 | `issue list`, `issue view` | `GetBranch`, `GetFolder`, `GetFile` |
 | `issue create`, `issue comment`, `issue close`, `issue reopen` | `GetBranch`, `GetFolder`, `GetFile`, `CreateCommit`; `GetRepository` and `CreateBranch` when the issue branch does not exist yet. `issue create` and `issue comment` also call `sts:GetCallerIdentity` for the author |
 | CI results in `pr view`, `pr status`, the review screen and the home screen, only for repositories listed under `ci` in the config | `codebuild:ListBuildsForProject`, `codebuild:BatchGetBuilds`, `codepipeline:ListPipelineExecutions`. The result is informational; see [CI results](configuration.md#ci-results) for who can influence it |
-| Review screen (writing) | `PostCommentForPullRequest`, `PostCommentReply`, `UpdateComment`, `DeleteCommentContent`, `PutCommentReaction`, `UpdatePullRequestApprovalState`, `UpdatePullRequestStatus`, `MergePullRequestByFastForward`, `MergePullRequestBySquash`, `MergePullRequestByThreeWay` |
+| Review screen (writing) | `PostCommentForPullRequest`, `PostCommentReply`, `UpdateComment`, `DeleteCommentContent`, `PutCommentReaction`, `UpdatePullRequestApprovalState`, `OverridePullRequestApprovalRules`, `UpdatePullRequestStatus`, `MergePullRequestByFastForward`, `MergePullRequestBySquash`, `MergePullRequestByThreeWay` |
 
 ## Example: read only
 
@@ -94,6 +95,7 @@ Leave out what you do not want lazycc to do.
     "codecommit:DeleteCommentContent",
     "codecommit:PutCommentReaction",
     "codecommit:UpdatePullRequestApprovalState",
+    "codecommit:OverridePullRequestApprovalRules",
     "codecommit:UpdatePullRequestStatus",
     "codecommit:UpdatePullRequestTitle",
     "codecommit:UpdatePullRequestDescription",

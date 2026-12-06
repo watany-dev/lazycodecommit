@@ -718,6 +718,58 @@ describe("pr status", () => {
     );
   });
 
+  it("names who overrode the rules, in text and JSON", async () => {
+    const api = fakeApi([pullRequest({ id: "3" })], {
+      evaluateApprovalRules: async () => ({
+        approved: true,
+        overridden: true,
+        satisfied: [],
+        notSatisfied: ["x"],
+      }),
+      overrideState: async () => ({
+        overridden: true,
+        overrider: "arn:aws:sts::123456789012:assumed-role/Dev/carol",
+      }),
+    });
+    expect((await cli(["pr", "status"], { api })).out).toContain(
+      "approval rules: overridden by Dev/carol",
+    );
+    expect(json((await cli(["pr", "status", "--json"], { api })).out)).toMatchObject({
+      overriddenBy: "arn:aws:sts::123456789012:assumed-role/Dev/carol",
+    });
+  });
+
+  it("still prints the status when who overrode cannot be read", async () => {
+    const api = fakeApi([pullRequest({ id: "3" })], {
+      evaluateApprovalRules: async () => ({
+        approved: true,
+        overridden: true,
+        satisfied: [],
+        notSatisfied: ["x"],
+      }),
+      overrideState: async () => {
+        throw Object.assign(new Error("denied"), { name: "AccessDeniedException" });
+      },
+    });
+    const r = await cli(["pr", "status"], { api });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("approval rules: overridden\n");
+  });
+
+  it("does not ask who overrode when the rules are not overridden", async () => {
+    let asked = false;
+    const api = fakeApi([pullRequest({ id: "3" })], {
+      overrideState: async () => {
+        asked = true;
+        return { overridden: false };
+      },
+    });
+    expect(json((await cli(["pr", "status", "--json"], { api })).out)).toMatchObject({
+      overriddenBy: null,
+    });
+    expect(asked).toBe(false);
+  });
+
   it("says when the branch has no PR, in text and JSON", async () => {
     expect(await cli(["pr", "status"])).toMatchObject({
       code: 0,
@@ -1300,6 +1352,96 @@ describe("pr approve", () => {
   });
 });
 
+const overrideBlocked = (overrides: Partial<CodeCommitApi> = {}) =>
+  fakeApi([pullRequest({ id: "6" })], overrides);
+const overrideEvaluation = (overridden: boolean, notSatisfied: string[]) => ({
+  evaluateApprovalRules: async () => ({
+    approved: overridden || notSatisfied.length === 0,
+    overridden,
+    satisfied: [],
+    notSatisfied,
+  }),
+});
+
+describe("pr override", () => {
+  it("overrides the rules a PR does not satisfy", async () => {
+    const a = overrideBlocked();
+    const r = await cli(["pr", "override", "6"], { api: a });
+    expect(r).toMatchObject({ code: 0 });
+    expect(r.out.split("\n")[0]).toBe("Overrode the approval rules of #6 A pull request");
+    expect(a.writes).toEqual(["override 6"]);
+  });
+
+  it("revokes an override with --revoke, and prints JSON", async () => {
+    const a = overrideBlocked(overrideEvaluation(true, ["two"]));
+    const r = await cli(["pr", "override", "6", "--revoke"], { api: a });
+    expect(r.out.split("\n")[0]).toBe("Revoked the approval rule override of #6 A pull request");
+    const v = await cli(["pr", "override", "6", "--revoke", "--json"], { api: a });
+    expect(json(v.out)).toMatchObject({
+      overridden: false,
+      changed: true,
+      pullRequest: { id: "6" },
+    });
+    expect(a.writes).toEqual(["revoke-override 6", "revoke-override 6"]);
+  });
+
+  it.each([
+    [[], true, "#6 is already overridden."],
+    [["--revoke"], false, "#6 is not overridden."],
+  ])("does nothing when %j finds the PR already that way", async (flags, overridden, message) => {
+    const a = overrideBlocked(overrideEvaluation(overridden, ["two"]));
+    const r = await cli(["pr", "override", "6", ...flags], { api: a });
+    expect(r).toMatchObject({ code: 0, out: "" });
+    expect(r.err).toContain(message);
+    expect(a.writes).toEqual([]);
+    const v = await cli(["pr", "override", "6", ...flags, "--json"], { api: a });
+    expect(json(v.out)).toMatchObject({ overridden, changed: false });
+  });
+
+  it("refuses when no rule is unsatisfied: there is nothing to override", async () => {
+    const a = overrideBlocked(overrideEvaluation(false, []));
+    const r = await cli(["pr", "override", "6"], { api: a });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("#6 has no unsatisfied approval rules: nothing to override.");
+    expect(a.writes).toEqual([]);
+  });
+
+  it("treats an override someone else set at the same moment as done", async () => {
+    const a = overrideBlocked({
+      overrideApprovalRules: async () => {
+        throw Object.assign(new Error("set"), { name: "OverrideAlreadySetException" });
+      },
+    });
+    const r = await cli(["pr", "override", "6"], { api: a });
+    expect(r).toMatchObject({ code: 0 });
+    expect(r.err).toContain("#6 is already overridden.");
+  });
+
+  it.each([
+    ["RevisionNotCurrentException", "updated since it was read"],
+    ["AccessDeniedException", "codecommit:OverridePullRequestApprovalRules"],
+  ])("explains %s", async (name, message) => {
+    const a = overrideBlocked({
+      overrideApprovalRules: async () => {
+        throw Object.assign(
+          new Error("not authorized to perform: codecommit:OverridePullRequestApprovalRules"),
+          { name },
+        );
+      },
+    });
+    const r = await cli(["pr", "override", "6"], { api: a });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(message);
+  });
+
+  it("refuses a closed PR", async () => {
+    const a = fakeApi([pullRequest({ id: "6", status: "CLOSED", isMerged: true })]);
+    const r = await cli(["pr", "override", "6"], { api: a });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("#6 is already merged.");
+  });
+});
+
 describe("pr merge", () => {
   it.each([
     ["--ff", "fast-forward"],
@@ -1311,6 +1453,19 @@ describe("pr merge", () => {
     expect(r.code).toBe(0);
     expect(a.writes).toEqual([`merge 6 ${strategy}`]);
     expect(r.out.split("\n")[0]).toBe(`Merged #6 A pull request into main (${strategy})`);
+  });
+
+  it("points to pr override when the approval rules block the merge", async () => {
+    const a = fakeApi([pullRequest({ id: "6" })], {
+      merge: async () => {
+        throw Object.assign(new Error("rules"), {
+          name: "PullRequestApprovalRulesNotSatisfiedException",
+        });
+      },
+    });
+    const r = await cli(["pr", "merge", "6", "--squash"], { api: a });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("lazycc pr override 6");
   });
 
   it("prints the merged PR as JSON", async () => {

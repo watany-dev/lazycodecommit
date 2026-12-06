@@ -19,6 +19,8 @@ const PULL_REQUEST_ERRORS = new Map(
       "The source branch has moved since the pull request was read. Check the new commits, then retry.",
     PullRequestApprovalRulesNotSatisfiedException:
       "The pull request's approval rules are not satisfied yet.",
+    RevisionNotCurrentException:
+      "The pull request was updated since it was read. Check the new commits, then retry.",
     TipsDivergenceExceededException:
       "The branches have diverged too far to merge here. Merge them locally with git.",
     ConcurrentReferenceUpdateException: "The branch was updated at the same moment. Retry.",

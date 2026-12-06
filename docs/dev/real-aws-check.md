@@ -10,6 +10,7 @@ AWS でしか確かめられない点を、検証用のリポジトリ 1 つに�
 - 作る: CodeCommit リポジトリ `lazycc-realcheck-<日時>` を 1 つ。同じ名前が
   既にあれば何もせずに止まる。中にブランチ `main`・`feature/one`・`feature/two`・
   `feature/rename` と PR 3〜4 本を作り、コメント・承認・マージ・クローズをする。
+  PR 1 本に承認ルールを足して override し、最後にルールを消す。
 - 消す: 最後にそのリポジトリを削除する（`--keep` なら残す）。削除の前に名前が
   `lazycc-realcheck-` で始まり、この実行で作ったものであることを確かめる。
 - 触らない: 既存のリポジトリ、`~/.config/lazycc` と `~/.local/state/lazycc`
@@ -102,6 +103,7 @@ CloudShell なら「アクション → ファイルのダウンロード」で�
 | コメント（インライン・返信）、リアクション、タイトル変更、push、他人のコメント・承認・取り消しで `lastActivityDate` が動くか | ADR 0006 |
 | 他人から見て承認待ちに出るか、承認が ARN で記録されるか | ADR 0005 |
 | `GetPullRequest` の応答に lazycc が読むフィールドがすべてあるか | `aws/codecommit.ts` toPullRequest |
+| 作成者が自分の PR の承認ルールを override できるか、評価と `GetPullRequestOverrideState` が override した人を返すか、push の後も override が残るか（「残る」なら ADR 0012 の Consequences を見直す）、取り消しでルールが戻るか | ADR 0012、`core/pr.ts` overridePullRequest |
 | 自分の PR の承認、fast-forward できないとき、ソースが動いたときのエラー名と案内 | #12、`aws/errors.ts` |
 | ファイルのパスへの `GetFolder`、存在しないファイル・ref・ブランチのエラー名 | #22、`core/browse.ts` |
 | 7 文字のコミット ID を `GetFolder` / `GetCommit` が受けないこと（2026-11-18 に実機で確認）と、`browse --ref <短い ID>` が 40 桁を求める案内で終わるか | #22、#23、`core/browse.ts` |

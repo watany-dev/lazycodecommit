@@ -255,6 +255,7 @@ async function confirm() {
     `  create CodeCommit repository ${repoName} (it must not exist yet),`,
     "  push branches main, feature/one, feature/two, feature/rename to it, open up to 4 pull requests,",
     "  comment (including retried posts with a client request token), approve,",
+    "  add an approval rule to one PR, override it and revoke the override,",
     "  merge and close them, delete branch feature/two,",
     opt.keep
       ? "  and keep the repository (--keep)."
@@ -1011,6 +1012,94 @@ async function approvals() {
         approvalState: "REVOKE",
       }),
     );
+}
+
+/** ADR 0012: can the author override, and does an override outlive a push? */
+async function overrides() {
+  const id = state.pr1;
+  const dir = state.seed;
+  const rule = await api(
+    "CreatePullRequestApprovalRule",
+    new cc.CreatePullRequestApprovalRuleCommand({
+      pullRequestId: id,
+      approvalRuleName: "realcheck-override",
+      approvalRuleContent: JSON.stringify({
+        Version: "2018-11-08",
+        Statements: [{ Type: "Approvers", NumberOfApprovalsNeeded: 1 }],
+      }),
+    }),
+  );
+  if (!rule.ok) return record("override", "Override checks", "SKIP", ok(rule));
+  const evaluate = async (label, revisionId) =>
+    (
+      await api(
+        label,
+        new cc.EvaluatePullRequestApprovalRulesCommand({ pullRequestId: id, revisionId }),
+      )
+    ).out?.evaluation;
+  try {
+    const set = lazy("pr override", ["pr", "override", id, "--json"], { cwd: dir });
+    record(
+      "override.author",
+      "The author can override their own PR's rules (lazycc pr override)",
+      set.exit === 0 && set.json?.changed === true ? "PASS" : "DIFF",
+      set.exit === 0 ? JSON.stringify(set.json) : set.stderr.trim(),
+    );
+    if (set.exit !== 0) return;
+    const pr = await getPr(id);
+    const ev = await evaluate("EvaluatePullRequestApprovalRules (overridden)", pr.revisionId);
+    const who = await api(
+      "GetPullRequestOverrideState",
+      new cc.GetPullRequestOverrideStateCommand({ pullRequestId: id, revisionId: pr.revisionId }),
+    );
+    record(
+      "override.state",
+      "The evaluation says overridden and names who overrode",
+      ev?.overridden && who.out?.overrider === state.me ? "PASS" : "DIFF",
+      `evaluation ${JSON.stringify(ev)}, state ${JSON.stringify(who.out ?? ok(who))}`,
+    );
+    const again = lazy("pr override again", ["pr", "override", id, "--json"], { cwd: dir });
+    expectRun("override.again", "A second pr override does nothing and succeeds", again);
+    commit(
+      dir,
+      "src/a.txt",
+      "line 1\nline 2 changed\nline 3\nline 4\noverride\n",
+      "Push after override",
+    );
+    git(dir, "push", "-q", "origin", "feature/one");
+    await sleep(2500);
+    const moved = await getPr(id);
+    const after = await evaluate("EvaluatePullRequestApprovalRules (after push)", moved.revisionId);
+    record(
+      "override.push",
+      "Whether an override outlives a push (ADR 0012 Consequences)",
+      moved.revisionId === pr.revisionId ? "FAIL" : "INFO",
+      moved.revisionId === pr.revisionId
+        ? "the push did not make a new revision"
+        : after?.overridden
+          ? "kept: the new revision is still overridden"
+          : "reset: the new revision is not overridden",
+    );
+    const revoke = lazy("pr override --revoke", ["pr", "override", id, "--revoke", "--json"], {
+      cwd: dir,
+    });
+    expectRun("override.revoke", "lazycc pr override --revoke", revoke);
+    const end = await evaluate("EvaluatePullRequestApprovalRules (revoked)", moved.revisionId);
+    record(
+      "override.revoked",
+      "After the revoke the rules apply again",
+      end && !end.overridden ? "PASS" : "DIFF",
+      JSON.stringify(end),
+    );
+  } finally {
+    await api(
+      "DeletePullRequestApprovalRule",
+      new cc.DeletePullRequestApprovalRuleCommand({
+        pullRequestId: id,
+        approvalRuleName: "realcheck-override",
+      }),
+    );
+  }
 }
 
 /** ADR 0009: drafts are posted one at a time with a clientRequestToken; a retry must not post twice. */
@@ -1847,6 +1936,7 @@ try {
   clones();
   await lastActivity();
   await approvals();
+  await overrides();
   await draftTokens();
   await tui();
   await merges();

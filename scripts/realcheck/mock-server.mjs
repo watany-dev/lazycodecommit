@@ -37,7 +37,13 @@ const b64 = (buf) => Buffer.from(buf).toString("base64");
 const strip = (ref) => ref.replace("refs/heads/", "");
 /** A PR as CodeCommit returns it, without the mock's bookkeeping. */
 const view = (pr) => {
-  const { events: _events, approvals: _approvals, ...rest } = pr;
+  const {
+    events: _events,
+    approvals: _approvals,
+    rules: _rules,
+    override: _override,
+    ...rest
+  } = pr;
   return rest;
 };
 
@@ -185,6 +191,8 @@ export function startMockServer(gitRoot) {
       if (current && current !== t.sourceCommit) {
         t.sourceCommit = current;
         pr.revisionId = randomUUID();
+        // Assumed: an override belongs to the revision it was set on (realcheck override.push).
+        pr.override = null;
         touch(pr, "PULL_REQUEST_SOURCE_REFERENCE_UPDATED", pr.authorArn);
       }
       const dest = tip(t.repositoryName, t.destinationReference.replace("refs/heads/", ""));
@@ -390,6 +398,8 @@ export function startMockServer(gitRoot) {
         ],
         events: [],
         approvals: new Set(),
+        rules: new Map(),
+        override: null,
       };
       prs.set(id, pr);
       touch(pr, "PULL_REQUEST_CREATED", c.caller.arn);
@@ -411,18 +421,54 @@ export function startMockServer(gitRoot) {
         approvalState: "APPROVE",
       })),
     }),
-    EvaluatePullRequestApprovalRules: ({ pullRequestId, revisionId }) => (
-      prOf(pullRequestId),
-      {
+    EvaluatePullRequestApprovalRules({ pullRequestId, revisionId }) {
+      const pr = prOf(pullRequestId);
+      const rules = [...pr.rules];
+      const met = ([, needed]) => pr.approvals.size >= needed;
+      const notSatisfied = rules.filter((r) => !met(r)).map(([name]) => name);
+      const overridden = pr.override !== null;
+      return {
         evaluation: {
-          approved: true,
-          overridden: false,
-          approvalRulesSatisfied: [],
-          approvalRulesNotSatisfied: [],
+          approved: overridden || notSatisfied.length === 0,
+          overridden,
+          approvalRulesSatisfied: rules.filter(met).map(([name]) => name),
+          approvalRulesNotSatisfied: notSatisfied,
         },
         revisionId,
-      }
-    ),
+      };
+    },
+    CreatePullRequestApprovalRule({ pullRequestId, approvalRuleName, approvalRuleContent }, c) {
+      const pr = prOf(pullRequestId);
+      const needed = JSON.parse(approvalRuleContent).Statements?.[0]?.NumberOfApprovalsNeeded ?? 1;
+      pr.rules.set(approvalRuleName, needed);
+      touch(pr, "PULL_REQUEST_APPROVAL_RULE_CREATED", c.caller.arn);
+      return { approvalRule: { approvalRuleName, approvalRuleContent } };
+    },
+    DeletePullRequestApprovalRule({ pullRequestId, approvalRuleName }, c) {
+      const pr = prOf(pullRequestId);
+      pr.rules.delete(approvalRuleName);
+      touch(pr, "PULL_REQUEST_APPROVAL_RULE_DELETED", c.caller.arn);
+      return { approvalRuleId: approvalRuleName };
+    },
+    OverridePullRequestApprovalRules({ pullRequestId, revisionId, overrideStatus }, c) {
+      const pr = prOf(pullRequestId);
+      if (pr.pullRequestStatus !== "OPEN")
+        throw new ApiError("PullRequestAlreadyClosedException", "The pull request is closed.");
+      if (revisionId !== pr.revisionId)
+        throw new ApiError("RevisionNotCurrentException", "The revision is not current.");
+      if (overrideStatus === "OVERRIDE" && pr.override !== null)
+        throw new ApiError("OverrideAlreadySetException", "Already overridden.");
+      pr.override = overrideStatus === "OVERRIDE" ? c.caller.arn : null;
+      touch(pr, "PULL_REQUEST_APPROVAL_RULE_OVERRIDDEN", c.caller.arn);
+      return {};
+    },
+    GetPullRequestOverrideState({ pullRequestId }) {
+      const pr = prOf(pullRequestId);
+      return {
+        overridden: pr.override !== null,
+        ...(pr.override ? { overrider: pr.override } : {}),
+      };
+    },
     GetMergeConflicts({ destinationCommitSpecifier, sourceCommitSpecifier }) {
       return {
         mergeable: true,

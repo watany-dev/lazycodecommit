@@ -8530,4 +8530,106 @@ describe("PullRequestDetail", () => {
       expect(line.trim()).toBe(`Replying to taro: ${shown}`);
     });
   });
+
+  describe("approval rule override (ADR 0012)", () => {
+    const evaluation = (overridden: boolean, notSatisfied: string[]) => ({
+      approved: false,
+      overridden,
+      approvalRulesSatisfied: ["one"],
+      approvalRulesNotSatisfied: notSatisfied,
+    });
+    const show = (
+      ev: ReturnType<typeof evaluation> | null,
+      override: Partial<AsyncActionState<["OVERRIDE" | "REVOKE"]>> & { overrider?: string | null },
+    ) => {
+      const props = {
+        ...asyncAction<["OVERRIDE" | "REVOKE"]>(override),
+        overrider: override.overrider ?? null,
+      };
+      const r = render(
+        <PullRequestDetail
+          pullRequest={pullRequest as any}
+          differences={differences as any}
+          commentThreads={[]}
+          diffTexts={diffTexts}
+          onBack={vi.fn()}
+          onHelp={vi.fn()}
+          onShowActivity={vi.fn()}
+          comment={defaultCommentProps}
+          reply={defaultReplyProps}
+          approval={{ ...defaultApprovalProps, evaluation: ev as any }}
+          override={props}
+          merge={defaultMergeProps}
+          close={defaultCloseProps}
+          commitView={defaultCommitProps}
+          editComment={defaultEditCommentProps}
+          deleteComment={defaultDeleteCommentProps}
+          reaction={defaultReactionProps}
+        />,
+      );
+      return { ...r, props };
+    };
+
+    it("names who overrode the rules instead of Not approved", () => {
+      const { lastFrame } = show(evaluation(true, ["two"]), {
+        overrider: "arn:aws:sts::123456789012:assumed-role/Dev/carol",
+      });
+      expect(lastFrame()).toContain("Rules: 🔓 Overridden by Dev/carol");
+      expect(lastFrame()).not.toContain("Not approved");
+    });
+
+    it("says overridden without a name while who is unknown", () => {
+      const { lastFrame } = show(evaluation(true, ["two"]), {});
+      expect(lastFrame()).toContain("Rules: 🔓 Overridden");
+      expect(lastFrame()).not.toContain("Overridden by");
+    });
+
+    it("asks before overriding, naming the unsatisfied rules", async () => {
+      const { stdin, lastFrame, props } = show(evaluation(false, ["two", "three"]), {});
+      expect(lastFrame()).toContain("O override");
+      await press(stdin, "O");
+      expect(lastFrame()).toContain(
+        "Override 2 unsatisfied approval rules (two, three)? (Enter/y, Esc/n)",
+      );
+      await press(stdin, "y");
+      expect(props.execute).toHaveBeenCalledWith("OVERRIDE");
+    });
+
+    it("asks before revoking an override", async () => {
+      const { stdin, lastFrame, props } = show(evaluation(true, ["two"]), {});
+      await press(stdin, "O");
+      expect(lastFrame()).toContain("Revoke the approval rule override? (Enter/y, Esc/n)");
+      await press(stdin, "y");
+      expect(props.execute).toHaveBeenCalledWith("REVOKE");
+    });
+
+    it("refuses when no rule is unsatisfied", async () => {
+      const { stdin, lastFrame, props } = show(evaluation(false, []), {});
+      await press(stdin, "O");
+      expect(lastFrame()).toContain("No unsatisfied approval rules: nothing to override.");
+      await press(stdin, "x");
+      expect(lastFrame()).not.toContain("nothing to override");
+      expect(props.execute).not.toHaveBeenCalled();
+    });
+
+    it("does nothing before the rules are read", async () => {
+      const { stdin, lastFrame } = show(null, {});
+      const before = lastFrame();
+      await press(stdin, "O");
+      expect(lastFrame()).toBe(before);
+    });
+
+    it("cancels with Esc and shows a refusal until a key", async () => {
+      const clearError = vi.fn();
+      const { stdin, lastFrame } = show(evaluation(false, ["two"]), {});
+      await press(stdin, "O");
+      await press(stdin, "\u001B");
+      expect(lastFrame()).not.toContain("Override 1 unsatisfied approval rule (two)?");
+      const failed = show(evaluation(false, ["two"]), { error: "Access denied", clearError });
+      await press(failed.stdin, "O");
+      expect(failed.lastFrame()).toContain("Access denied");
+      await press(failed.stdin, "x");
+      expect(clearError).toHaveBeenCalled();
+    });
+  });
 });

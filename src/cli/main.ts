@@ -51,6 +51,7 @@ import {
   editPullRequest,
   listPullRequests,
   mergePullRequest,
+  overridePullRequest,
   type PrDeps,
   pullRequestStatus,
   reopenPullRequest,
@@ -131,6 +132,7 @@ Usage:
   lazycc pr comment [<id>] --delete <comment-id> [--yes]
   lazycc pr drafts [<id>] [--submit]   the review screen's unposted comments
   lazycc pr approve [<id>] [--revoke]
+  lazycc pr override [<id>] [--revoke]   set the approval rules aside, or reapply them
   lazycc pr merge [<id>] [--ff | --squash | --three-way]
   lazycc pr close [<id>]
   lazycc pr reopen <id>   a new PR from a closed one's branches: CodeCommit cannot reopen
@@ -211,6 +213,7 @@ const COMMANDS: Record<string, { options: Options; positionals: number }> = {
   },
   "pr drafts": { positionals: 1, options: { submit: { type: "boolean" } } },
   "pr approve": { positionals: 1, options: { revoke: { type: "boolean" } } },
+  "pr override": { positionals: 1, options: { revoke: { type: "boolean" } } },
   "pr merge": {
     positionals: 1,
     options: {
@@ -740,6 +743,18 @@ async function runCommand(
         );
       return 0;
     }
+    case "pr override": {
+      const override = values["revoke"] !== true;
+      const { pr, changed } = await overridePullRequest(positionals[0], override, prDeps);
+      if (json) print({ overridden: override, changed, pullRequest: prJson(pr, region) });
+      else if (!changed) io.err(`#${pr.id} is ${override ? "already" : "not"} overridden.`);
+      else
+        done(
+          `${override ? "Overrode the approval rules of" : "Revoked the approval rule override of"} #${pr.id} ${printable(pr.title)}`,
+          pr,
+        );
+      return 0;
+    }
     case "pr merge": {
       const strategy = mergeStrategy(values, config);
       const pr = await mergePullRequest(positionals[0], strategy, prDeps);
@@ -825,6 +840,7 @@ async function runCommand(
             ? {
                 approvedBy: status.approvers,
                 approvalRules: status.rules,
+                overriddenBy: status.overrider ?? null,
                 mergeable: status.mergeable,
                 checks: checksJson(checks),
               }

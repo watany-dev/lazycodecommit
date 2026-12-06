@@ -13,6 +13,7 @@ import {
   GetMergeConflictsCommand,
   GetPullRequestApprovalStatesCommand,
   GetPullRequestCommand,
+  GetPullRequestOverrideStateCommand,
   GetRepositoryCommand,
   ListBranchesCommand,
   ListPullRequestsCommand,
@@ -20,6 +21,7 @@ import {
   MergePullRequestByFastForwardCommand,
   MergePullRequestBySquashCommand,
   MergePullRequestByThreeWayCommand,
+  OverridePullRequestApprovalRulesCommand,
   PostCommentForPullRequestCommand,
   UpdatePullRequestApprovalStateCommand,
   UpdatePullRequestDescriptionCommand,
@@ -409,6 +411,34 @@ describe("createCodeCommitApi", () => {
       pullRequestId: "7",
       revisionId: "rev7",
       approvalState: state,
+    });
+  });
+
+  it.each([
+    [true, "OVERRIDE"],
+    [false, "REVOKE"],
+  ] as const)("overrides the rules (override=%s) on the current revision", async (on, status) => {
+    cc.on(OverridePullRequestApprovalRulesCommand).resolves({});
+    await api.overrideApprovalRules(pr, on);
+    expect(cc.commandCalls(OverridePullRequestApprovalRulesCommand)[0]?.args[0].input).toEqual({
+      pullRequestId: "7",
+      revisionId: "rev7",
+      overrideStatus: status,
+    });
+  });
+
+  it("reads who overrode the rules of the current revision", async () => {
+    cc.on(GetPullRequestOverrideStateCommand)
+      .resolvesOnce({ overridden: true, overrider: "arn:aws:iam::1:user/carol" })
+      .resolvesOnce({});
+    expect(await api.overrideState(pr)).toEqual({
+      overridden: true,
+      overrider: "arn:aws:iam::1:user/carol",
+    });
+    expect(await api.overrideState(pr)).toEqual({ overridden: false });
+    expect(cc.commandCalls(GetPullRequestOverrideStateCommand)[0]?.args[0].input).toEqual({
+      pullRequestId: "7",
+      revisionId: "rev7",
     });
   });
 

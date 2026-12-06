@@ -242,7 +242,8 @@ export function statusLines(s: PrStatus, region: string, checks: Checks | null =
   let ruleLine: string;
   if (!rules || (rules.satisfied.length === 0 && rules.notSatisfied.length === 0))
     ruleLine = "no approval rules";
-  else if (rules.overridden) ruleLine = "overridden";
+  else if (rules.overridden)
+    ruleLine = s.overrider ? `overridden by ${shortArn(s.overrider)}` : "overridden";
   else {
     ruleLine = [
       ...rules.satisfied.map((r) => `✓ ${printable(r)}`),
