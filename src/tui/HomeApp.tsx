@@ -1,4 +1,4 @@
-import { Box, Text, useApp, useStdout } from "ink";
+import { Box, Text, useApp } from "ink";
 import { useEffect, useRef, useState } from "react";
 import { rulesSummary } from "../core/branch.js";
 import { CHECK_COLOR, CHECK_MARK } from "../core/checks.js";
@@ -17,6 +17,7 @@ import { HelpMenu, type HelpSection, useHelp } from "./components/Help.js";
 import { RepoPicker } from "./components/RepoPicker.js";
 import { useKeys } from "./hooks/useKeys.js";
 import { useQuit } from "./hooks/useQuit.js";
+import { useTerminalSize } from "./hooks/useTerminalSize.js";
 import { isBottom, isTop } from "./listKeys.js";
 import { App as ReviewApp } from "./ReviewApp.js";
 import { type TopSwitch, topSwitch } from "./top.js";
@@ -68,7 +69,7 @@ export function HomeApp({
 }: Props) {
   const { exit } = useApp();
   const quit = useQuit();
-  const { stdout } = useStdout();
+  const terminal = useTerminalSize();
   const [repos, setRepos] = useState(actions.initial);
   // Repositories from the config follow it when w changes the watch list.
   const [followsConfig, setFollowsConfig] = useState(same(actions.initial, actions.watched()));
@@ -290,11 +291,11 @@ export function HomeApp({
     );
 
   const notes = (inbox?.errors.length ?? 0) + (inbox && loadError ? 1 : 0);
-  const height = Math.max((stdout.rows || 24) - CHROME_LINES - notes, 3);
+  const height = Math.max(terminal.rows - CHROME_LINES - notes, 3);
   const top = windowStart(index, height, rows.length);
   const visible = rows.slice(top, top + height);
   const layout = rowLayout(
-    (stdout.columns || 80) - 2,
+    terminal.columns - 2,
     Math.max(6, ...rows.map((i) => i.pr.repository.length)) + 2,
   );
 

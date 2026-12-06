@@ -1,7 +1,8 @@
-import { Box, Text, useStdin, useStdout } from "ink";
+import { Box, Text, useStdin } from "ink";
 import React, { useEffect, useState } from "react";
 import { useKeys } from "../hooks/useKeys.js";
 import { useQuit } from "../hooks/useQuit.js";
+import { useTerminalSize } from "../hooks/useTerminalSize.js";
 import { isBottom, isTop } from "../listKeys.js";
 import { FilterLine, useFilter, windowStart } from "./FilterLine.js";
 
@@ -62,7 +63,7 @@ export function HelpMenu({
   onClose: () => void;
   onRun: (send: Send) => void;
 }) {
-  const { stdout } = useStdout();
+  const terminal = useTerminalSize();
   const quit = useQuit();
   const filterBox = useFilter();
   const { filter } = filterBox;
@@ -97,7 +98,7 @@ export function HelpMenu({
   });
 
   const keyWidth = Math.max(0, ...entries.map((r) => r.key.length)) + 3;
-  const height = Math.max((stdout.rows || 24) - CHROME_LINES - (note ? 1 : 0), 3);
+  const height = Math.max(terminal.rows - CHROME_LINES - (note ? 1 : 0), 3);
   const at = selected ? rows.indexOf(selected) : 0;
   const top = windowStart(at, height, rows.length);
 

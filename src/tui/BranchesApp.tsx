@@ -1,4 +1,4 @@
-import { Box, Text, useApp, useStdout } from "ink";
+import { Box, Text, useApp } from "ink";
 import { useEffect, useState } from "react";
 import {
   type BranchActions,
@@ -14,6 +14,7 @@ import { FilterLine, useFilter, windowStart } from "./components/FilterLine.js";
 import { HelpMenu, type HelpSection, useHelp } from "./components/Help.js";
 import { useKeys } from "./hooks/useKeys.js";
 import { useQuit } from "./hooks/useQuit.js";
+import { useTerminalSize } from "./hooks/useTerminalSize.js";
 import { isBottom, isTop } from "./listKeys.js";
 import { App as ReviewApp } from "./ReviewApp.js";
 import { type TopSwitch, topSwitch } from "./top.js";
@@ -43,7 +44,7 @@ const CHROME_LINES = 7;
 export function BranchesApp({ actions, service, start, onCreate, onSwitch }: Props) {
   const { exit } = useApp();
   const quit = useQuit();
-  const { stdout } = useStdout();
+  const terminal = useTerminalSize();
   const [table, setTable] = useState<BranchTable | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -204,7 +205,7 @@ export function BranchesApp({ actions, service, start, onCreate, onSwitch }: Pro
       />
     );
 
-  const height = Math.max((stdout.rows || 24) - CHROME_LINES, 3);
+  const height = Math.max(terminal.rows - CHROME_LINES, 3);
   const top = windowStart(index, height, rows.length);
   const visible = rows.slice(top, top + height);
   const nameWidth = Math.min(Math.max(8, ...rows.map((r) => r.name.length)) + 2, 40);
