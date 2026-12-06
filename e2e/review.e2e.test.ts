@@ -156,7 +156,6 @@ describe("typing into the comment box", () => {
     for (const cut of [1, 2, 3, 4, 5, 6]) await t.write(bytes.subarray(cut - 1, cut));
     await t.write(bytes.subarray(6));
     await t.waitFor("> 語👍");
-    // Editing keys between characters: ← moves into the text, Backspace deletes before the cursor.
     await t.press(KEY.left, KEY.backspace);
     await t.write("!");
     await t.waitFor("> !👍");

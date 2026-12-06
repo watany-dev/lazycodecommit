@@ -181,7 +181,6 @@ export class Tty {
     await this.parsed;
   }
 
-  /** Waits for the program to end on its own; fails if it does not in time. */
   async waitForExit(timeout = WAIT_MS): Promise<Exit> {
     const timer = sleep(timeout).then(() => undefined);
     const exit = await Promise.race([this.exited, timer]);

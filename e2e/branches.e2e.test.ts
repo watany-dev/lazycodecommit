@@ -52,7 +52,6 @@ describe("branch screen", () => {
     await t.press("y");
     await t.waitForGone(/ spike /);
     expect(await w.tip("demo", "spike")).toBeUndefined();
-    // The merged branch goes the same way.
     await t.moveTo("feature/done");
     await t.press("d");
     await t.waitFor("Delete origin/feature/done on CodeCommit?");

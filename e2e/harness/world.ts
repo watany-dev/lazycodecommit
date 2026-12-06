@@ -248,7 +248,6 @@ export class World {
     );
   }
 
-  /** The PR as CodeCommit now has it. */
   async pull(pullRequestId: string): Promise<PullRequest> {
     const out = await this.api().send(new GetPullRequestCommand({ pullRequestId }));
     if (!out.pullRequest) throw new Error(`no PR ${pullRequestId}`);
@@ -308,7 +307,6 @@ export class World {
     return execFileSync("git", args, { cwd, env: this.env, encoding: "utf8" }).trim();
   }
 
-  /** Starts lazycc on a terminal. */
   open(args: readonly string[], options: OpenOptions = {}): Tty {
     const tty = new Tty({
       command: process.execPath,
