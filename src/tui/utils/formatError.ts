@@ -5,6 +5,7 @@ type ErrorContext =
   | "comment"
   | "reply"
   | "approval"
+  | "override"
   | "merge"
   | "close"
   | "edit"
@@ -36,6 +37,10 @@ const contextErrors: Record<string, Record<string, string>> = {
       "Invalid revision. The PR may have been updated. Go back and reopen.",
     InvalidRevisionIdException:
       "Invalid revision. The PR may have been updated. Go back and reopen.",
+  },
+  merge: {
+    PullRequestApprovalRulesNotSatisfiedException:
+      "The pull request's approval rules are not satisfied yet. Get the approvals, or press O to override them.",
   },
   reaction: {
     ReactionValueRequiredException: "Reaction value is required.",

@@ -25,6 +25,8 @@ const {
   getReactionsForComments,
   listPullRequests,
   mergePullRequest,
+  overrideApprovalRules,
+  getOverrideState,
   postComment,
   postCommentReply,
   putReaction,
@@ -1074,6 +1076,36 @@ describe("postCommentReply", () => {
         content: "reply",
       }),
     ).rejects.toThrow("Empty reply response from CodeCommit API.");
+  });
+});
+
+describe("overrideApprovalRules", () => {
+  it("sends the override status on the revision given", async () => {
+    mockSend.mockResolvedValueOnce({});
+    await overrideApprovalRules({
+      pullRequestId: "42",
+      revisionId: "rev-1",
+      overrideStatus: "OVERRIDE",
+    });
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: { pullRequestId: "42", revisionId: "rev-1", overrideStatus: "OVERRIDE" },
+      }),
+    );
+  });
+});
+
+describe("getOverrideState", () => {
+  it("answers who overrode, or not overridden", async () => {
+    mockSend.mockResolvedValueOnce({ overridden: true, overrider: "arn:aws:iam::1:user/carol" });
+    expect(await getOverrideState({ pullRequestId: "42", revisionId: "rev-1" })).toEqual({
+      overridden: true,
+      overrider: "arn:aws:iam::1:user/carol",
+    });
+    mockSend.mockResolvedValueOnce({});
+    expect(await getOverrideState({ pullRequestId: "42", revisionId: "rev-1" })).toEqual({
+      overridden: false,
+    });
   });
 });
 

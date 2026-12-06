@@ -188,6 +188,7 @@ export const PR_DETAIL_HELP: HelpSection[] = [
     keys: [
       ["a", "Approve", "a"],
       ["r", "Revoke approval", "r"],
+      ["O", "Override the approval rules, or revoke the override", "O"],
       ["m / M", "Merge", "m"],
       ["x", "Close without merging; on a closed PR, open a new one from its branches", "x"],
       ["A", "Activity timeline", "A"],

@@ -151,6 +151,7 @@ Pull request:
 | Key | Action |
 | --- | --- |
 | `a` / `r` | Approve / revoke approval (asks to confirm) |
+| `O` | Override the approval rules the PR does not satisfy, or revoke the override (asks to confirm) |
 | `m` / `M` | Merge: pick fast-forward, squash or three-way |
 | `x` | Close without merging. On a closed PR, open a new one from its branches (CodeCommit cannot reopen a PR); nothing on a merged PR |
 | `A` | Activity timeline |

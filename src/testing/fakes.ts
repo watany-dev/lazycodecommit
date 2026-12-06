@@ -121,6 +121,9 @@ export function fakeApi(prs: PullRequest[] = [], overrides: Partial<CodeCommitAp
     },
     setApproval: async (pr, approve) =>
       void writes.push(`${approve ? "approve" : "revoke"} ${pr.id}`),
+    overrideApprovalRules: async (pr, override) =>
+      void writes.push(`${override ? "override" : "revoke-override"} ${pr.id}`),
+    overrideState: async () => ({ overridden: false }),
     merge: async (pr, strategy: MergeStrategy) => {
       writes.push(`merge ${pr.id} ${strategy}`);
       return closed(pr, true);

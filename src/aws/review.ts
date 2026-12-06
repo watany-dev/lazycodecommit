@@ -15,7 +15,9 @@ import {
   GetMergeConflictsCommand,
   GetPullRequestApprovalStatesCommand,
   GetPullRequestCommand,
+  GetPullRequestOverrideStateCommand,
   ListPullRequestsCommand,
+  OverridePullRequestApprovalRulesCommand,
   PostCommentForPullRequestCommand,
   type PostCommentForPullRequestCommandOutput,
   PostCommentReplyCommand,
@@ -28,7 +30,7 @@ import {
   UpdatePullRequestApprovalStateCommand,
   UpdatePullRequestStatusCommand,
 } from "@aws-sdk/client-codecommit";
-import { MERGE_COMMANDS, type MergeStrategy } from "./codecommit.js";
+import { MERGE_COMMANDS, type MergeStrategy, type OverrideState } from "./codecommit.js";
 import { markNotSent } from "./errors.js";
 import { mapLimit } from "./mapLimit.js";
 
@@ -447,6 +449,25 @@ export function createReviewApi(client: CodeCommitClient) {
     await client.send(new UpdatePullRequestApprovalStateCommand(params));
   }
 
+  async function overrideApprovalRules(params: {
+    pullRequestId: string;
+    revisionId: string;
+    overrideStatus: "OVERRIDE" | "REVOKE";
+  }): Promise<void> {
+    await client.send(new OverridePullRequestApprovalRulesCommand(params));
+  }
+
+  async function getOverrideState(params: {
+    pullRequestId: string;
+    revisionId: string;
+  }): Promise<OverrideState> {
+    const out = await client.send(new GetPullRequestOverrideStateCommand(params));
+    return {
+      overridden: out.overridden ?? false,
+      ...(out.overrider ? { overrider: out.overrider } : {}),
+    };
+  }
+
   async function getApprovalStates(params: {
     pullRequestId: string;
     revisionId: string;
@@ -654,6 +675,8 @@ export function createReviewApi(client: CodeCommitClient) {
     postComment,
     postCommentReply,
     updateApprovalState,
+    overrideApprovalRules,
+    getOverrideState,
     getApprovalStates,
     evaluateApprovalRules,
     getBlobContent,

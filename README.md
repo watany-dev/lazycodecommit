@@ -146,6 +146,7 @@ is optional, the current branch's open PR is used.
 | `lazycc pr comment [<id>]` | Comment with `-b text`, `-F file` (`-F -` for stdin), or the editor on a terminal. Closed PRs can be commented on too. `--path file --line n` comments on a line of the new version (`--before`: of the old one), `--reply-to <comment-id>` replies, `--edit <comment-id>` edits your comment (the editor starts from its text), `--delete <comment-id>` deletes it after asking (`--yes` skips the question; required without a terminal). Comment IDs come from `pr view --comments` |
 | `lazycc pr drafts [<id>]` | List the comments saved as drafts on the review screen (`Tab`). `--submit` posts them as `S` does: in order, stopping at the first refusal, holding back an inline draft whose line changed in new commits (exit code 1 for either) |
 | `lazycc pr approve [<id>]` | Approve; `--revoke` takes the approval back |
+| `lazycc pr override [<id>]` | Set aside the approval rules the PR does not satisfy; `--revoke` reapplies them |
 | `lazycc pr merge [<id>]` | Merge with one of `--ff`, `--squash`, `--three-way`, or without a flag by the config's `pr.mergeOption`. Refuses if the source branch moved since the PR was read |
 | `lazycc pr close [<id>]` | Close without merging |
 | `lazycc pr reopen <id>` | Open a new PR from a closed one's branches, title and description. CodeCommit cannot set a closed PR back to open, so the new PR has a new id and none of the old comments or approvals. Exits 1 if one from the same branches is already open |

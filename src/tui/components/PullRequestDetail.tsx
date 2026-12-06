@@ -94,6 +94,8 @@ interface Props {
     approvals: Approval[];
     evaluation: Evaluation | null;
   };
+  /** Absent: O does nothing. `overrider` is who set the rules aside, once read. */
+  override?: (AsyncActionState<["OVERRIDE" | "REVOKE"]> & { overrider: string | null }) | undefined;
   merge: AsyncActionState<[strategy: MergeStrategy]> & {
     onCheckConflicts: (strategy: MergeStrategy) => Promise<ConflictSummary>;
     /** The strategy the dialog starts on. */
@@ -139,6 +141,7 @@ export function PullRequestDetail({
   comment,
   reply,
   approval,
+  override,
   merge,
   close,
   reopen,
@@ -166,6 +169,9 @@ export function PullRequestDetail({
     content: string;
   } | null>(null);
   const [approvalAction, setApprovalAction] = useState<"approve" | "revoke" | null>(null);
+  const [overrideAction, setOverrideAction] = useState<"override" | "revoke" | "nothing" | null>(
+    null,
+  );
   const [mergeStep, setMergeStep] = useState<"strategy" | "confirm" | null>(null);
   const [selectedStrategy, setSelectedStrategy] = useState<MergeStrategy>("fast-forward");
   const [conflictSummary, setConflictSummary] = useState<ConflictSummary | null>(null);
@@ -211,6 +217,9 @@ export function PullRequestDetail({
   });
   useAsyncDismiss(reply.isProcessing, reply.error, () => setReplyTarget(null));
   useAsyncDismiss(approval.isProcessing, approval.error, () => setApprovalAction(null));
+  useAsyncDismiss(override?.isProcessing ?? false, override?.error ?? null, () =>
+    setOverrideAction(null),
+  );
   /* v8 ignore next -- merge success auto-close tested in app.test.tsx */
   useAsyncDismiss(merge.isProcessing, merge.error, () => setMergeStep(null));
   /* v8 ignore next -- close success auto-close tested in app.test.tsx */
@@ -328,6 +337,7 @@ export function PullRequestDetail({
       editTarget ||
       deleteTarget ||
       approvalAction ||
+      overrideAction ||
       mergeStep ||
       isClosing ||
       isReopening ||
@@ -345,8 +355,8 @@ export function PullRequestDetail({
       : pendingBracket
         ? `${pendingBracket}_ Press c for ${pendingBracket === "]" ? "next" : "previous"} change, other key to cancel`
         : viewIndex >= 0
-          ? `Tab next Shift+Tab prev ↑↓ ]c/[c change e edit d del a/r approve m merge${xKey ? ` x ${xKey}` : ""} q quit ? help${hasTruncation ? " t more" : ""}`
-          : `${commits.length > 0 || commitsAvailable ? "Tab view " : ""}↑↓ n/N file ]c/[c change f list c comment C inline R reply D drafts o fold e edit d del g react a/r approve m merge${xKey ? ` x ${xKey}` : ""} A activity q ? help${hasTruncation ? " t more" : ""}`;
+          ? `Tab next Shift+Tab prev ↑↓ ]c/[c change e edit d del a/r approve${override ? " O override" : ""} m merge${xKey ? ` x ${xKey}` : ""} q quit ? help${hasTruncation ? " t more" : ""}`
+          : `${commits.length > 0 || commitsAvailable ? "Tab view " : ""}↑↓ n/N file ]c/[c change f list c comment C inline R reply D drafts o fold e edit d del g react a/r approve${override ? " O override" : ""} m merge${xKey ? ` x ${xKey}` : ""} A activity q ? help${hasTruncation ? " t more" : ""}`;
   const conflictError =
     conflictCheckError && `Could not check for conflicts: ${conflictCheckError}`;
   // The key line and an error wrap rather than lose words: count their rows.
@@ -583,6 +593,11 @@ export function PullRequestDetail({
       setApprovalAction("revoke");
       return;
     }
+    if (input === "O" && override && approval.evaluation) {
+      const { overridden, approvalRulesNotSatisfied: unsatisfied = [] } = approval.evaluation;
+      setOverrideAction(overridden ? "revoke" : unsatisfied.length > 0 ? "override" : "nothing");
+      return;
+    }
     if (input === "m" || input === "M") {
       setMergeStep("strategy");
       return;
@@ -696,21 +711,20 @@ export function PullRequestDetail({
             : "(none)"}
         </Text>
       </Box>
-      {approval.evaluation &&
-        (approval.evaluation.approvalRulesSatisfied?.length ?? 0) +
-          (approval.evaluation.approvalRulesNotSatisfied?.length ?? 0) >
-          0 && (
-          <Box marginBottom={1}>
-            <Text wrap="truncate">
-              Rules: {approval.evaluation.approved ? "✓" : "✗"}{" "}
-              {approval.evaluation.approved ? "Approved" : "Not approved"} (
-              {approval.evaluation.approvalRulesSatisfied?.length ?? 0}/
-              {(approval.evaluation.approvalRulesSatisfied?.length ?? 0) +
-                (approval.evaluation.approvalRulesNotSatisfied?.length ?? 0)}{" "}
-              rules satisfied)
-            </Text>
-          </Box>
-        )}
+      {approval.evaluation && (hasRules || approval.evaluation.overridden) && (
+        <Box marginBottom={1}>
+          <Text wrap="truncate">
+            {approval.evaluation.overridden
+              ? `Rules: 🔓 Overridden${override?.overrider ? ` by ${shortArn(override.overrider)}` : ""}`
+              : `Rules: ${approval.evaluation.approved ? "✓ Approved" : "✗ Not approved"} (${
+                  approval.evaluation.approvalRulesSatisfied?.length ?? 0
+                }/${
+                  (approval.evaluation.approvalRulesSatisfied?.length ?? 0) +
+                  (approval.evaluation.approvalRulesNotSatisfied?.length ?? 0)
+                } rules satisfied)`}
+          </Text>
+        </Box>
+      )}
       {checks && <ChecksLines checks={checks} />}
       {(commits.length > 0 || commitsAvailable) && (
         <Box flexDirection="column" marginBottom={0}>
@@ -854,6 +868,27 @@ export function PullRequestDetail({
           onClearError={() => {
             approval.clearError();
             setApprovalAction(null);
+          }}
+        />
+      )}
+      {override && overrideAction && (
+        <ConfirmPrompt
+          message={overridePrompt(overrideAction, approval.evaluation)}
+          onConfirm={() => override.execute(overrideAction === "revoke" ? "REVOKE" : "OVERRIDE")}
+          onCancel={() => {
+            setOverrideAction(null);
+            override.clearError();
+          }}
+          isProcessing={override.isProcessing}
+          processingMessage={overrideAction === "revoke" ? "Revoking override..." : "Overriding..."}
+          error={
+            overrideAction === "nothing"
+              ? "No unsatisfied approval rules: nothing to override."
+              : override.error
+          }
+          onClearError={() => {
+            override.clearError();
+            setOverrideAction(null);
           }}
         />
       )}
@@ -1154,4 +1189,11 @@ function ChecksLines({ checks }: { checks: Checks }) {
       ))}
     </Box>
   );
+}
+
+function overridePrompt(action: "override" | "revoke" | "nothing", evaluation: Evaluation | null) {
+  if (action === "revoke") return "Revoke the approval rule override?";
+  const names = evaluation?.approvalRulesNotSatisfied ?? [];
+  const rules = names.length === 1 ? "rule" : "rules";
+  return `Override ${names.length} unsatisfied approval ${rules} (${names.map((n) => printable(n)).join(", ")})?`;
 }

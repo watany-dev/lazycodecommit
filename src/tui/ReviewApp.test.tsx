@@ -29,6 +29,8 @@ const service = {
   getReactionsForComments: vi.fn(),
   listPullRequests: vi.fn(),
   mergePullRequest: vi.fn(),
+  overrideApprovalRules: vi.fn(),
+  getOverrideState: vi.fn(),
   postComment: vi.fn(),
   postCommentReply: vi.fn(),
   putReaction: vi.fn(),
@@ -52,6 +54,8 @@ const {
   getReactionsForComments,
   listPullRequests,
   mergePullRequest,
+  overrideApprovalRules,
+  getOverrideState,
   postComment,
   postCommentReply,
   putReaction,
@@ -1294,6 +1298,97 @@ describe("App", () => {
     await vi.waitFor(() => {
       expect(updateApprovalState).toHaveBeenCalledWith(
         expect.objectContaining({ approvalState: "APPROVE" }),
+      );
+    });
+  });
+
+  describe("approval rule override (ADR 0012)", () => {
+    const openPr = async () => {
+      vi.mocked(listPullRequests).mockResolvedValue({
+        pullRequests: [
+          {
+            pullRequestId: "42",
+            title: "fix: login",
+            authorArn: "arn:aws:iam::123456789012:user/watany",
+            creationDate: new Date("2026-02-13T10:00:00Z"),
+            status: "OPEN" as const,
+          },
+        ],
+      });
+      vi.mocked(getPullRequestDetail).mockResolvedValue({
+        pullRequest: {
+          pullRequestId: "42",
+          title: "fix: login",
+          revisionId: "rev-1",
+          pullRequestTargets: [],
+        },
+        differences: [],
+        commentThreads: [],
+      });
+      const screen = render(<App service={svc} repository="my-service" start={null} />);
+      await vi.waitFor(() => expect(screen.lastFrame()).toContain("fix: login"));
+      screen.stdin.write("\r");
+      await vi.waitFor(() => expect(screen.lastFrame()).toContain("Rules:"));
+      return screen;
+    };
+    const blocked = {
+      approved: false,
+      overridden: false,
+      approvalRulesSatisfied: [],
+      approvalRulesNotSatisfied: ["two"],
+    };
+    const overridden = { ...blocked, approved: true, overridden: true };
+
+    it("overrides on the revision shown, then names who overrode", async () => {
+      vi.mocked(evaluateApprovalRules).mockResolvedValue(blocked);
+      vi.mocked(overrideApprovalRules).mockResolvedValue(undefined);
+      vi.mocked(getOverrideState).mockResolvedValue({
+        overridden: true,
+        overrider: "arn:aws:sts::123456789012:assumed-role/Dev/carol",
+      });
+      const screen = await openPr();
+      expect(getOverrideState).not.toHaveBeenCalled();
+      await press(screen, "O");
+      expect(screen.lastFrame()).toContain("Override 1 unsatisfied approval rule (two)?");
+      vi.mocked(evaluateApprovalRules).mockResolvedValue(overridden);
+      screen.stdin.write("y");
+      await vi.waitFor(() =>
+        expect(screen.lastFrame()).toContain("Rules: 🔓 Overridden by Dev/carol"),
+      );
+      expect(overrideApprovalRules).toHaveBeenCalledWith({
+        pullRequestId: "42",
+        revisionId: "rev-1",
+        overrideStatus: "OVERRIDE",
+      });
+    });
+
+    it("takes an override someone else set at the same moment as done", async () => {
+      vi.mocked(evaluateApprovalRules).mockResolvedValue(blocked);
+      vi.mocked(overrideApprovalRules).mockRejectedValue(
+        Object.assign(new Error("set"), { name: "OverrideAlreadySetException" }),
+      );
+      vi.mocked(getOverrideState).mockRejectedValue(new Error("denied"));
+      const screen = await openPr();
+      await press(screen, "O");
+      vi.mocked(evaluateApprovalRules).mockResolvedValue(overridden);
+      screen.stdin.write("y");
+      await vi.waitFor(() => expect(screen.lastFrame()).toContain("Rules: 🔓 Overridden"));
+      expect(screen.lastFrame()).not.toContain("Press any key");
+    });
+
+    it("explains a refusal", async () => {
+      vi.mocked(evaluateApprovalRules).mockResolvedValue(overridden);
+      vi.mocked(getOverrideState).mockResolvedValue({ overridden: true });
+      vi.mocked(overrideApprovalRules).mockRejectedValue(
+        Object.assign(new Error("moved"), { name: "RevisionNotCurrentException" }),
+      );
+      const screen = await openPr();
+      await press(screen, "O");
+      expect(screen.lastFrame()).toContain("Revoke the approval rule override?");
+      screen.stdin.write("y");
+      await vi.waitFor(() => expect(screen.lastFrame()).toContain("updated since it was read"));
+      expect(overrideApprovalRules).toHaveBeenCalledWith(
+        expect.objectContaining({ overrideStatus: "REVOKE" }),
       );
     });
   });
@@ -2744,6 +2839,7 @@ describe("App", () => {
     await vi.waitFor(() => {
       expect(lastFrame()).toContain("approval rules are not satisfied yet");
     });
+    expect(lastFrame()).toContain("press O to override");
   });
 
   it("shows merge error for TipOfSourceReferenceIsDifferentException", async () => {

@@ -358,6 +358,8 @@ export interface PrStatus {
   readonly pr?: PullRequest;
   readonly approvers?: readonly string[];
   readonly rules?: RuleEvaluation;
+  /** Who overrode the rules, when they are overridden and GetPullRequestOverrideState answered. */
+  readonly overrider?: string;
   readonly mergeable?: boolean;
 }
 
@@ -373,7 +375,20 @@ export async function pullRequestStatus(
     deps.api.evaluateApprovalRules(pr),
     deps.api.mergeable(pr),
   ]);
-  return { branch, pr, approvers, rules, mergeable };
+  const overrider = rules.overridden ? await overriderOf(pr, deps) : undefined;
+  return { branch, pr, approvers, rules, mergeable, ...(overrider ? { overrider } : {}) };
+}
+
+/** Only a nicety on top of the rules line: a refusal leaves the status without the name. */
+async function overriderOf(
+  pr: PullRequest,
+  deps: Pick<PrDeps, "api">,
+): Promise<string | undefined> {
+  try {
+    return (await deps.api.overrideState(pr)).overrider;
+  } catch {
+    return undefined;
+  }
 }
 
 export interface CheckoutResult {
@@ -449,6 +464,34 @@ export async function approvePullRequest(
   return pr;
 }
 
+export interface OverrideResult {
+  readonly pr: PullRequest;
+  /** False when the rules were already the way asked: nothing was sent. */
+  readonly changed: boolean;
+}
+
+/** Sets the approval rules aside, or reapplies them (ADR 0012). */
+export async function overridePullRequest(
+  id: string | undefined,
+  override: boolean,
+  deps: Pick<PrDeps, "api" | "ctx" | "config" | "git">,
+): Promise<OverrideResult> {
+  const pr = await resolvePullRequest(id, deps);
+  requireOpen(pr);
+  const rules = await deps.api.evaluateApprovalRules(pr);
+  if (rules.overridden === override) return { pr, changed: false };
+  // Overriding nothing would let a rule that fails after the next push through unseen.
+  if (override && rules.notSatisfied.length === 0)
+    throw new UserError(`#${pr.id} has no unsatisfied approval rules: nothing to override.`);
+  try {
+    await deps.api.overrideApprovalRules(pr, override);
+  } catch (error) {
+    if ((error as Error).name === "OverrideAlreadySetException") return { pr, changed: false };
+    throw error;
+  }
+  return { pr, changed: true };
+}
+
 export async function mergePullRequest(
   id: string | undefined,
   strategy: MergeStrategy,
@@ -456,7 +499,15 @@ export async function mergePullRequest(
 ): Promise<PullRequest> {
   const pr = await resolvePullRequest(id, deps);
   requireOpen(pr);
-  return deps.api.merge(pr, strategy);
+  try {
+    return await deps.api.merge(pr, strategy);
+  } catch (error) {
+    if ((error as Error).name === "PullRequestApprovalRulesNotSatisfiedException")
+      throw new UserError(
+        `#${pr.id}'s approval rules are not satisfied yet. Get the approvals, or set the rules aside with \`lazycc pr override ${pr.id}\`.`,
+      );
+    throw error;
+  }
 }
 
 /** The closed PR, and the PR as read before: what the unread mark compares (spec: 未読). */

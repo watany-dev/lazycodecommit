@@ -105,6 +105,7 @@ export function App({ service, repository, start, onExit }: AppProps) {
 
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [approvalEvaluation, setApprovalEvaluation] = useState<Evaluation | null>(null);
+  const [overrider, setOverrider] = useState<string | null>(null);
   const [checks, setChecks] = useState<Checks | null>(null);
 
   const approvalAction = useAsyncAction(
@@ -123,6 +124,24 @@ export function App({ service, repository, start, onExit }: AppProps) {
     },
     (err, state?: "APPROVE" | "REVOKE") =>
       formatErrorMessage(err, "approval", state === "APPROVE" ? "approve" : "revoke"),
+  );
+
+  const overrideAction = useAsyncAction(
+    async (status: "OVERRIDE" | "REVOKE") => {
+      if (!prDetail?.pullRequestId || !prDetail?.revisionId) return;
+      try {
+        await service.overrideApprovalRules({
+          pullRequestId: prDetail.pullRequestId,
+          revisionId: prDetail.revisionId,
+          overrideStatus: status,
+        });
+      } catch (refusal) {
+        // Someone set the rules aside at the same moment: they are the way asked.
+        if ((refusal as Error).name !== "OverrideAlreadySetException") throw refusal;
+      }
+      await reloadApprovals(prDetail.pullRequestId, prDetail.revisionId);
+    },
+    (err) => formatErrorMessage(err, "override"),
   );
 
   const [commits, setCommits] = useState<CommitInfo[]>([]);
@@ -613,6 +632,7 @@ export function App({ service, repository, start, onExit }: AppProps) {
       setDiffTexts(new Map());
       setApprovals([]);
       setApprovalEvaluation(null);
+      setOverrider(null);
       setChecks(null);
       setReactionsByComment(new Map());
 
@@ -753,9 +773,14 @@ export function App({ service, repository, start, onExit }: AppProps) {
       // Without the rules line the approvals still show.
       service.evaluateApprovalRules({ pullRequestId, revisionId }).catch(() => null),
     ]);
+    // Only the name on the rules line: without it the line still says overridden.
+    const overrideState = evaluation?.overridden
+      ? await service.getOverrideState({ pullRequestId, revisionId }).catch(() => null)
+      : null;
     if (isDetailLoadStale(loadId)) return;
     setApprovals(approvalStates);
     setApprovalEvaluation(evaluation);
+    setOverrider(overrideState?.overrider ?? null);
   }
 
   async function handleCheckConflicts(strategy: MergeStrategy): Promise<ConflictSummary> {
@@ -911,6 +936,7 @@ export function App({ service, repository, start, onExit }: AppProps) {
           comment={postCommentAction}
           reply={postReplyAction}
           approval={{ ...approvalAction, approvals, evaluation: approvalEvaluation }}
+          override={{ ...overrideAction, overrider }}
           checks={checks}
           merge={{
             ...mergeAction,
