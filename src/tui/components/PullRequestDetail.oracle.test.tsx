@@ -112,7 +112,7 @@ describe("the review screen fits an 80x24 terminal with a box open", () => {
   });
 
   // #151
-  it.fails("with many conflicting files in the merge dialog", async () => {
+  it("with many conflicting files in the merge dialog", async () => {
     const conflictFiles = Array.from({ length: 40 }, (_, i) => `src/${"d".repeat(70)}/file${i}.ts`);
     const screen = renderDetail({
       merge: {

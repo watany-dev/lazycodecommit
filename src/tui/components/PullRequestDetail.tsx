@@ -49,6 +49,8 @@ type InlineLocation = {
 
 /** Rows of the f file list on screen; a PR of many files scrolls it. */
 const FILE_LIST_ROWS = 10;
+/** The rows a box or prompt below the diff may take. */
+const BOX_ROWS = 10;
 
 const EMPTY_STATUS_MAP = new Map<string, "loading" | "loaded" | "error">();
 
@@ -376,11 +378,11 @@ export function PullRequestDetail({
     (commits.length > 0 || commitsAvailable ? (viewIndex >= 0 ? 2 : 1) : 0) +
     (isLoadingCommitDiff && viewIndex >= 0 ? 1 : 0);
   // The file list takes its rows plus a title and a key line; a box or prompt
-  // below the diff takes about ten more.
+  // below the diff takes BOX_ROWS more.
   const visibleLineCount = Math.max(
     terminal.rows -
       chromeLines -
-      (showFileList ? Math.min(fileNames.length, FILE_LIST_ROWS) + 2 : dialogOpen ? 10 : 0),
+      (showFileList ? Math.min(fileNames.length, FILE_LIST_ROWS) + 2 : dialogOpen ? BOX_ROWS : 0),
     3,
   );
 
@@ -914,6 +916,7 @@ export function PullRequestDetail({
         <ConflictDisplay
           conflictSummary={conflictSummary}
           strategy={selectedStrategy}
+          rows={BOX_ROWS}
           onDismiss={() => {
             setConflictSummary(null);
             setMergeStep(null);

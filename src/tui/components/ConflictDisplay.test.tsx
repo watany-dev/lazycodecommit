@@ -36,3 +36,23 @@ describe("ConflictDisplay", () => {
     expect(frame).toContain("cannot be merged with squash");
   });
 });
+
+describe("ConflictDisplay in a few rows", () => {
+  // #151
+  it("lists the files that fit and counts the rest", () => {
+    const conflictFiles = Array.from({ length: 40 }, (_, i) => `f${i}.ts`);
+    const frame =
+      render(
+        <ConflictDisplay
+          conflictSummary={{ mergeable: false, conflictCount: 40, conflictFiles }}
+          strategy="squash"
+          rows={10}
+          onDismiss={vi.fn()}
+        />,
+      ).lastFrame() ?? "";
+    expect(frame.split("\n")).toHaveLength(10);
+    expect(frame).toContain("f3.ts");
+    expect(frame).not.toContain("f4.ts");
+    expect(frame).toContain("and 36 more");
+  });
+});
