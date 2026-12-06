@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { version } from "../../package.json" with { type: "json" };
 import type { CiApi, CiRun } from "../aws/ci.js";
-import type { CodeCommitApi } from "../aws/codecommit.js";
+import type { CodeCommitApi, PullRequest } from "../aws/codecommit.js";
 import type { CommentThread, ReviewApi } from "../aws/review.js";
 import { newDraft } from "../core/commentDrafts.js";
 import type { Git } from "../git/git.js";
@@ -1340,6 +1340,7 @@ describe("unread after the user's own write (#127)", () => {
     ["pr edit -b", ["pr", "edit", "6", "-b", "New body"]],
     ["pr approve", ["pr", "approve", "6"]],
     ["pr approve --revoke", ["pr", "approve", "6", "--revoke"]],
+    ["pr close", ["pr", "close", "6"]],
   ])("%s marks the read PR read up to its lastActivityDate read back", async (_name, args) => {
     const state = fakeState();
     state.seenAt.set(KEY, before);
@@ -1549,6 +1550,101 @@ describe("pr reopen", () => {
     expect(j.code).toBe(1);
     expect(json(j.out)).toMatchObject({ existing: true, id: "7" });
     expect(api.created).toEqual([]);
+  });
+
+  describe("drafts and the read mark of the closed PR (#131)", () => {
+    const OLD = "ap-northeast-1/123456789012/6";
+    const NEW = "ap-northeast-1/123456789012/42";
+    const closedAt = new Date("2026-11-02T00:00:00Z");
+    const openedAt = new Date("2026-12-01T10:00:00Z");
+    const tip = { beforeCommitId: "d1", afterCommitId: "s1" };
+    const drafts = () =>
+      JSON.parse(
+        JSON.stringify([
+          newDraft("Looks good.", { kind: "general" }, tip),
+          newDraft(
+            "Agreed",
+            { kind: "reply", inReplyTo: "k1", replyTo: { author: "bob", excerpt: "Rename?" } },
+            tip,
+          ),
+        ]),
+      );
+    const reopening = (more: PullRequest[] = []) => {
+      const a = fakeApi([closedPr, ...more]);
+      const create = a.createPullRequest;
+      return fakeApi([closedPr, ...more], {
+        createPullRequest: async (input) => ({
+          ...(await create(input)),
+          lastActivityDate: openedAt,
+        }),
+      });
+    };
+
+    it("moves the drafts to the new PR and says so", async () => {
+      const state = fakeState();
+      state.draftLists.set(OLD, drafts());
+      const r = await cli(["pr", "reopen", "6"], { api: reopening(), state });
+      expect(r.code).toBe(0);
+      expect(state.draftLists.has(OLD)).toBe(false);
+      expect(state.draftLists.get(NEW)).toHaveLength(2);
+      expect(r.err).toBe(
+        "lazycc: Moved 2 drafts from #6 to #42. 1 reply to a comment on #6 is now a general comment quoting it.",
+      );
+      const j = await cli(["pr", "reopen", "6", "--json"], {
+        api: reopening(),
+        state: fakeState(),
+      });
+      expect(j.err).toBe("");
+    });
+
+    it("marks the new PR read when the closed one was, and drops the old mark", async () => {
+      const state = fakeState();
+      state.seenAt.set(OLD, closedAt);
+      await cli(["pr", "reopen", "6"], { api: reopening(), state });
+      expect([...state.seenAt]).toEqual([[NEW, openedAt]]);
+    });
+
+    it("leaves the new PR unread when the closed one had unread activity", async () => {
+      const state = fakeState();
+      const earlier = new Date("2026-11-01T12:00:00Z");
+      state.seenAt.set(OLD, earlier);
+      await cli(["pr", "reopen", "6"], { api: reopening(), state });
+      expect([...state.seenAt]).toEqual([[NEW, earlier]]);
+    });
+
+    it("marks nothing when the closed PR was never read", async () => {
+      const state = fakeState();
+      await cli(["pr", "reopen", "6"], { api: reopening(), state });
+      expect(state.seenAt.size).toBe(0);
+    });
+
+    it("moves the drafts to the PR already open from the branches, and not the read mark", async () => {
+      const state = fakeState();
+      state.draftLists.set(OLD, drafts());
+      state.seenAt.set(OLD, closedAt);
+      const r = await cli(["pr", "reopen", "6"], {
+        api: reopening([pullRequest({ id: "7", title: "Again" })]),
+        state,
+      });
+      expect(r.code).toBe(1);
+      expect(state.draftLists.has(OLD)).toBe(false);
+      expect(state.draftLists.get("ap-northeast-1/123456789012/7")).toHaveLength(2);
+      expect(r.err).toContain("lazycc: Moved 2 drafts from #6 to #7.");
+      expect([...state.seenAt]).toEqual([[OLD, closedAt]]);
+    });
+
+    it("still reopens, and says the drafts stayed, when they cannot be moved", async () => {
+      const state = fakeState();
+      state.draftLists.set(OLD, drafts());
+      state.drafts.update = async () => {
+        throw new Error("EACCES: permission denied");
+      };
+      const r = await cli(["pr", "reopen", "6"], { api: reopening(), state });
+      expect(r.code).toBe(0);
+      expect(r.err).toBe(
+        "lazycc: The drafts of #6 were not moved to #42: EACCES: permission denied",
+      );
+    });
   });
 
   it("needs an id", async () => {

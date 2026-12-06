@@ -547,3 +547,57 @@ export function draftStorage(store: LocalState["drafts"], region: string): Draft
     },
   };
 }
+
+/** What carryDrafts moved; `replies` of them became general comments. */
+export interface Carried {
+  readonly carried: number;
+  readonly replies: number;
+}
+
+/**
+ * A reopen opens a new PR with a new id (spec: PR の再オープン), so the closed
+ * PR's drafts, kept under its key, move to the new PR's (or to the open PR from
+ * the same branches). A reply answers a comment on the closed PR, which the new
+ * PR does not have, so it becomes a general comment quoting what it answered.
+ * What was sent for the old PR is forgotten: a retry with the same token for
+ * another PR would be refused, and a comment that reached the closed PR is
+ * not on the new one. Entries this version does not read stay under the old key.
+ */
+export async function carryDrafts(
+  storage: DraftStorage,
+  fromKey: string,
+  toKey: string,
+  fromId: string,
+): Promise<Carried> {
+  const { drafts } = await storage.load(fromKey);
+  if (drafts.length === 0) return { carried: 0, replies: 0 };
+  // Loaded first so the merge on save keeps the drafts the target already has.
+  const target = await storage.load(toKey);
+  await storage.save(toKey, [...target.drafts, ...drafts.map((d) => carryDraft(d, fromId))]);
+  await storage.save(fromKey, []);
+  return {
+    carried: drafts.length,
+    replies: drafts.filter((d) => d.target.kind === "reply").length,
+  };
+}
+
+function carryDraft(draft: CommentDraft, fromId: string): CommentDraft {
+  const { sent: _sent, problem, target, content, ...rest } = draft;
+  const moved = problem?.kind === "moved" ? { problem } : {};
+  if (target.kind !== "reply") return { ...rest, target, content, token: randomUUID(), ...moved };
+  const { author, excerpt } = target.replyTo;
+  return {
+    ...rest,
+    target: { kind: "general" },
+    content: `> ${author} on #${fromId}: ${excerpt.replace(/\s+/g, " ")}\n\n${content}`,
+    token: randomUUID(),
+  };
+}
+
+export function describeCarried({ carried, replies }: Carried, from: string, to: string): string {
+  const moved = `Moved ${carried} draft${carried === 1 ? "" : "s"} from #${from} to #${to}.`;
+  if (replies === 0) return moved;
+  return replies === 1
+    ? `${moved} 1 reply to a comment on #${from} is now a general comment quoting it.`
+    : `${moved} ${replies} replies to comments on #${from} are now general comments quoting them.`;
+}

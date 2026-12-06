@@ -446,13 +446,14 @@ export async function mergePullRequest(
   return deps.api.merge(pr, strategy);
 }
 
+/** The closed PR, and the PR as read before: what the unread mark compares (spec: 未読). */
 export async function closePullRequest(
   id: string | undefined,
   deps: Pick<PrDeps, "api" | "ctx" | "config" | "git">,
-): Promise<PullRequest> {
-  const pr = await resolvePullRequest(id, deps);
-  requireOpen(pr);
-  return deps.api.close(pr);
+): Promise<{ pr: PullRequest; before: PullRequest }> {
+  const before = await resolvePullRequest(id, deps);
+  requireOpen(before);
+  return { pr: await deps.api.close(before), before };
 }
 
 export function alreadyOpen(pr: PullRequest): string {
@@ -463,6 +464,8 @@ export interface ReopenResult {
   /** "exists": an open PR from the same branches was found, and none was opened. */
   readonly kind: "reopened" | "exists";
   readonly pr: PullRequest;
+  /** The closed PR, whose drafts and read mark move to `pr`. */
+  readonly from: PullRequest;
 }
 
 /**
@@ -478,7 +481,7 @@ export async function reopenPullRequest(
   if (from.isMerged)
     throw new UserError(`#${id} is merged, and a merged pull request cannot be reopened.`);
   const [existing] = await findOpenPullRequests(deps, from.sourceBranch, from.destinationBranch);
-  if (existing) return { kind: "exists", pr: existing };
+  if (existing) return { kind: "exists", pr: existing, from };
   for (const [what, branch] of [
     ["source", from.sourceBranch],
     ["destination", from.destinationBranch],
@@ -500,7 +503,7 @@ export async function reopenPullRequest(
     destinationBranch: from.destinationBranch,
     clientRequestToken: randomUUID(),
   });
-  return { kind: "reopened", pr };
+  return { kind: "reopened", pr, from };
 }
 
 export interface EditOptions {

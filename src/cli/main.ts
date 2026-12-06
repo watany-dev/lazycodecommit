@@ -9,7 +9,9 @@ import { type BrowseNode, browseActions, ENTRY_MARK } from "../core/browse.js";
 import { lazyCiClient, pullRequestChecks, repositoryRuns } from "../core/checks.js";
 import { cloneRepository } from "../core/clone.js";
 import {
+  carryDrafts,
   type DraftStorage,
+  describeCarried,
   draftKey,
   draftStorage,
   postPullRequestDrafts,
@@ -55,6 +57,7 @@ import {
   mergePullRequest,
   type PrDeps,
   pullRequestStatus,
+  type ReopenResult,
   reopenPullRequest,
   resolvePullRequest,
 } from "../core/pr.js";
@@ -687,7 +690,7 @@ async function runCommand(
       case "pr drafts": {
         const pr = await resolvePullRequest(positionals[0], prDeps);
         const storage = draftStorage(local.drafts, region);
-        const key = draftKey({ pullRequestId: pr.id, authorArn: pr.authorArn });
+        const key = draftKeyOf(pr);
         const stored = await storage.load(key);
         noteStored(io, stored);
         if (values["submit"] !== true || stored.drafts.length === 0) {
@@ -758,18 +761,22 @@ async function runCommand(
         return 0;
       }
       case "pr close": {
-        const pr = await closePullRequest(positionals[0], prDeps);
+        const { pr, before } = await closePullRequest(positionals[0], prDeps);
+        await markOwnWrite(api, local, region, before);
         if (json) print(prJson(pr, region));
         else done(`Closed #${pr.id} ${printable(pr.title)}`, pr);
         return 0;
       }
       case "pr reopen": {
         const from = positionals[0] as string;
-        const { kind, pr } = await reopenPullRequest(from, prDeps);
+        const reopened = await reopenPullRequest(from, prDeps);
+        const { kind, pr } = reopened;
+        const carried = await carryReopened(api, local, region, reopened);
         if (kind === "exists") {
           if (json) print({ existing: true, ...(await viewJson(pr)) });
           io.err(alreadyOpen(pr));
           if (!json) io.err(consoleUrl(region, pr.repository, pr.id));
+          if (carried) io.err(`lazycc: ${carried}`);
           return 1;
         }
         if (json) print({ reopenedFrom: from, ...(await viewJson(pr)) });
@@ -778,6 +785,7 @@ async function runCommand(
             `Opened #${pr.id} ${printable(pr.title)} from the branches of #${from} (CodeCommit cannot reopen a closed pull request)`,
             pr,
           );
+        if (carried) io.err(`lazycc: ${carried}`);
         return 0;
       }
       case "pr edit": {
@@ -1107,9 +1115,9 @@ function ciClient(deps: Deps, region: string | Promise<string>, profile: string 
 
 /** What a review screen shows of a PR counts as read on the home screen. */
 function markSeenFor(state: LocalState, region: string | Promise<string>) {
-  return (pr: SeenPr, at: Date) => {
+  return (pr: SeenPr, at: Date, replaces?: SeenPr) => {
     // The read mark only feeds home's ● marker; failing to save it is not an error.
-    void (async () => markSeenIn(state, await region, pr, at))().catch(() => {});
+    void (async () => markSeenIn(state, await region, pr, at, replaces))().catch(() => {});
   };
 }
 
@@ -1133,6 +1141,47 @@ async function markOwnWrite(
     if (after) await markSeenIn(state, region, after, after.lastActivityDate);
   } catch {}
 }
+
+/**
+ * spec: PR の再オープン. The new PR has a new id, so the closed PR's drafts move
+ * to it, or to the open PR from the same branches. A new PR also takes the
+ * closed one's read mark: read up to its lastActivityDate when nothing on the
+ * closed PR was unread, else the old mark, so it stays unread. Answers what to
+ * tell the user. A failure leaves the drafts where they were and does not
+ * fail the reopen, which has happened.
+ */
+async function carryReopened(
+  api: CodeCommitApi,
+  state: LocalState,
+  region: string,
+  { kind, pr, from }: ReopenResult,
+): Promise<string | undefined> {
+  let told: string | undefined;
+  try {
+    const carried = await carryDrafts(
+      draftStorage(state.drafts, region),
+      draftKeyOf(from),
+      draftKeyOf(pr),
+      from.id,
+    );
+    if (carried.carried > 0) told = describeCarried(carried, from.id, pr.id);
+  } catch (error) {
+    told = `The drafts of #${from.id} were not moved to #${pr.id}: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  if (kind === "reopened") {
+    // As for markSeenFor: a failed read or save only leaves the PR unread.
+    try {
+      const seenAt = lastSeen(await state.seen.all(), region, from);
+      if (seenAt !== undefined) {
+        const unread = isUnread(from, seenAt, await resolveMe(api, state.identity));
+        await markSeenIn(state, region, pr, unread ? seenAt : pr.lastActivityDate, from);
+      }
+    } catch {}
+  }
+  return told;
+}
+
+const draftKeyOf = (pr: PullRequest) => draftKey({ pullRequestId: pr.id, authorArn: pr.authorArn });
 
 /** drafts.json for the PRs of an account whose region is still being resolved. */
 function draftsIn(state: LocalState, region: Promise<string>): DraftStorage {

@@ -71,8 +71,8 @@ export interface IdentityStore {
 /** How far each PR has been read, as a lastActivityDate, keyed by seenKey. */
 interface SeenStore {
   all(): Promise<ReadonlyMap<string, Date>>;
-  /** Keeps the later time; `replaces` is an older key for the same PR, removed. */
-  mark(key: string, at: Date, replaces?: string): Promise<void>;
+  /** Keeps the later time; the keys in `replaces` are removed. */
+  mark(key: string, at: Date, replaces?: readonly string[]): Promise<void>;
 }
 
 /** Last results per screen ("home", the branch table, ...), each its own section. */
@@ -150,13 +150,19 @@ export function lastSeen(
   return seen.get(seenKey(region, pr)) ?? seen.get(legacySeenKey(region, pr));
 }
 
+/**
+ * `replaces` is a PR this one takes over from, as a reopen's new PR does the
+ * closed one's (spec: PR の再オープン): its marks are removed.
+ */
 export function markSeen(
   state: Pick<LocalState, "seen">,
   region: string,
   pr: SeenPr,
   at: Date,
+  replaces?: SeenPr,
 ): Promise<void> {
-  return state.seen.mark(seenKey(region, pr), at, legacySeenKey(region, pr));
+  const old = replaces ? [seenKey(region, replaces), legacySeenKey(region, replaces)] : [];
+  return state.seen.mark(seenKey(region, pr), at, [legacySeenKey(region, pr), ...old]);
 }
 
 export function createLocalState(env: Env): LocalState {
@@ -216,9 +222,9 @@ export function createLocalState(env: Env): LocalState {
         }
         return map;
       },
-      mark: (key, at, replaces) =>
+      mark: (key, at, replaces = []) =>
         update("seen.json", (o) => {
-          if (replaces !== undefined) delete o[replaces];
+          for (const k of replaces) delete o[k];
           const prev = typeof o[key] === "string" ? Date.parse(o[key] as string) : Number.NaN;
           if (!(prev >= at.getTime())) o[key] = at.toISOString();
         }),

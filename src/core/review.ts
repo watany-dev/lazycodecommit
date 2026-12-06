@@ -15,8 +15,7 @@ import type { SeenPr } from "../state/local.js";
 import { isBinary } from "./browse.js";
 import type { Checks } from "./checks.js";
 import type { DraftStorage } from "./commentDrafts.js";
-import { UserError } from "./errors.js";
-import { alreadyOpen, concurrency, reopenPullRequest } from "./pr.js";
+import { concurrency, type ReopenResult, reopenPullRequest } from "./pr.js";
 import { printable } from "./text.js";
 
 type LineEndings = "LF" | "CRLF" | "mixed";
@@ -56,8 +55,11 @@ function blobContent(bytes: Uint8Array): BlobContent {
 export type ReviewService = Omit<aws.ReviewApi, "getBlobContent"> & {
   readonly getBlobContent: (repositoryName: string, blobId: string) => Promise<BlobContent>;
 
-  /** Records that the user has read the PR up to `at`, its lastActivityDate, for the home screen's unread marks. */
-  readonly markSeen?: (pr: SeenPr, at: Date) => void;
+  /**
+   * Records that the user has read the PR up to `at`, its lastActivityDate, for
+   * the home screen's unread marks; `replaces` is a closed PR it was reopened from.
+   */
+  readonly markSeen?: (pr: SeenPr, at: Date, replaces?: SeenPr) => void;
   /** The config's pr.mergeOption: the merge dialog starts on it. */
   readonly mergeStrategy?: MergeStrategy;
   /** Where unposted comments are kept; without it they last as long as the screen. */
@@ -65,10 +67,13 @@ export type ReviewService = Omit<aws.ReviewApi, "getBlobContent"> & {
   /** CI on the PR's source commit; null when the config's ci lists nothing for the repository (ADR 0010). */
   readonly checks?: (pr: { repository: string; sourceCommit: string }) => Promise<Checks | null>;
   /**
-   * spec: PR の再オープン. Opens a new PR from a closed one's branches and
-   * answers its id; rejects when one from the same branches is already open.
+   * spec: PR の再オープン. Opens a new PR from a closed one's branches, or
+   * answers the one from the same branches that is already open.
    */
-  readonly reopenPullRequest?: (pullRequestId: string, repositoryName: string) => Promise<string>;
+  readonly reopenPullRequest?: (
+    pullRequestId: string,
+    repositoryName: string,
+  ) => Promise<ReopenResult>;
 };
 
 /** The service for the TUI, with its own client: the review screen needs more calls than CodeCommitApi has. */
@@ -91,14 +96,12 @@ export function openReviewApi(options: {
   return aws.createReviewApi(new CodeCommitClient(clientConfig(options)));
 }
 
-export async function reopenById(
+export function reopenById(
   id: string,
   repository: string,
   api: CodeCommitApi,
-): Promise<string> {
-  const { kind, pr } = await reopenPullRequest(id, { api, ctx: { repository }, config: {} });
-  if (kind === "exists") throw new UserError(alreadyOpen(pr));
-  return pr.id;
+): Promise<ReopenResult> {
+  return reopenPullRequest(id, { api, ctx: { repository }, config: {} });
 }
 
 /**

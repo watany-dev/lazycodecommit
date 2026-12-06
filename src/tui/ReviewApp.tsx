@@ -5,8 +5,10 @@ import { type BlobTexts, blobKey, fetchBlobTexts, streamBlobTexts } from "../cor
 import type { Checks } from "../core/checks.js";
 import {
   type CommentDraft,
+  carryDrafts,
   type DraftLocation,
   type DraftTarget,
+  describeCarried,
   draftKey,
   editDraft,
   newDraft,
@@ -15,6 +17,8 @@ import {
   type StoredDrafts,
   tipOf,
 } from "../core/commentDrafts.js";
+import { UserError } from "../core/errors.js";
+import { alreadyOpen } from "../core/pr.js";
 import {
   type CommentThread,
   type CommitInfo,
@@ -144,6 +148,8 @@ export function App({ service, repository, start, onExit }: AppProps) {
   const [isPostingDrafts, setIsPostingDrafts] = useState(false);
   const [draftProgress, setDraftProgress] = useState<{ done: number; total: number } | null>(null);
   const [draftError, setDraftError] = useState<string | null>(null);
+  /** What a reopen did with the closed PR's drafts, shown on the PR they went to. */
+  const [draftsNotice, setDraftsNotice] = useState<string | null>(null);
 
   /**
    * Shows `next` and writes it to drafts.json, then shows what was saved, which
@@ -193,6 +199,7 @@ export function App({ service, repository, start, onExit }: AppProps) {
     setDrafts([]);
     setDraftsHidden(0);
     setDraftError(null);
+    setDraftsNotice(null);
     if (!service.drafts) return;
     try {
       const stored = await service.drafts.load(key);
@@ -341,8 +348,11 @@ export function App({ service, repository, start, onExit }: AppProps) {
   const closePRAction = useAsyncAction(
     async () => {
       if (!prDetail?.pullRequestId) return;
+      const before = await activityBefore(prDetail);
       await service.closePullRequest({ pullRequestId: prDetail.pullRequestId });
       leaveClosedPullRequest(prDetail.pullRequestId);
+      // Marked so a reopen finds nothing unread on it but what others did (spec: 未読).
+      await markOwnWrite(prDetail, before);
     },
     (err) => formatErrorMessage(err, "close"),
   );
@@ -351,13 +361,43 @@ export function App({ service, repository, start, onExit }: AppProps) {
   const listStaleRef = useRef(false);
   const reopenAction = useAsyncAction(
     async () => {
-      if (!prDetail?.pullRequestId || !service.reopenPullRequest) return;
-      const id = await service.reopenPullRequest(prDetail.pullRequestId, selectedRepo);
+      const from = prDetail?.pullRequestId;
+      if (!from || !service.reopenPullRequest) return;
+      const { kind, pr } = await service.reopenPullRequest(from, selectedRepo);
+      const to = { pullRequestId: pr.id, authorArn: pr.authorArn };
+      const told = await carryReopenedDrafts(from, to);
+      if (kind === "exists") {
+        // The drafts left this PR: show it without them.
+        draftsForRef.current = null;
+        void loadDrafts(draftKey(prDetail));
+        throw new UserError(told ? `${alreadyOpen(pr)}. ${told}` : alreadyOpen(pr));
+      }
+      // Opening the new PR marks it read anyway; this drops the closed PR's mark.
+      service.markSeen?.({ id: pr.id, authorArn: pr.authorArn }, pr.lastActivityDate, {
+        id: from,
+        authorArn: prDetail.authorArn,
+      });
       listStaleRef.current = true;
-      await loadPullRequestDetail(id);
+      await loadPullRequestDetail(pr.id);
+      setDraftsNotice(told ?? null);
     },
     (err) => formatErrorMessage(err),
   );
+
+  /** spec: PR の再オープン. Moves the closed PR's drafts; answers what to tell the user. */
+  async function carryReopenedDrafts(
+    from: string,
+    to: { pullRequestId: string; authorArn: string },
+  ): Promise<string | undefined> {
+    if (!service.drafts) return undefined;
+    try {
+      const key = draftKey({ pullRequestId: from, authorArn: prDetail?.authorArn });
+      const carried = await carryDrafts(service.drafts, key, draftKey(to), from);
+      return carried.carried > 0 ? describeCarried(carried, from, to.pullRequestId) : undefined;
+    } catch (err) {
+      return `The drafts of #${from} were not moved to #${to.pullRequestId}: ${formatErrorMessage(err)}`;
+    }
+  }
 
   const updateCommentAction = useAsyncAction(
     async (commentId: string, content: string) => {
@@ -895,6 +935,7 @@ export function App({ service, repository, start, onExit }: AppProps) {
             saveError: draftSaveError,
             setAside: draftsSetAside,
             hidden: draftsHidden,
+            notice: draftsNotice,
             add: addDraft,
             edit: (id, content) =>
               changeDrafts((list) => list.map((d) => (d.id === id ? editDraft(d, content) : d))),

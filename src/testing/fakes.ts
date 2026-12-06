@@ -176,7 +176,10 @@ export function fakeState(): FakeState {
     },
     seen: {
       all: async () => new Map(seenAt),
-      mark: async (k, at) => void seenAt.set(k, at),
+      mark: async (k, at, replaces = []) => {
+        for (const r of replaces) seenAt.delete(r);
+        if (!((seenAt.get(k)?.getTime() ?? Number.NaN) >= at.getTime())) seenAt.set(k, at);
+      },
     },
     drafts: {
       get: async (k) => ({ value: draftLists.get(k) }),
