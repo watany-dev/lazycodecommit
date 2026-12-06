@@ -46,10 +46,11 @@ export function keyStream(source: Source): Source {
     waiting = true;
     stream.push(key);
     // Ordered by the event loop, not by time: the key is read and handled on
-    // this turn, and React commits the render it causes in a setImmediate on
-    // this turn too; a timer runs on the next turn at the earliest. useKeys
-    // (hooks/useKeys.tsx) makes that commit enough. A fixed gap (16 ms) was
-    // too short under load, when Ink's useInput still waited for a passive effect.
+    // this turn, and React commits the render it causes in a microtask, before
+    // any timer (patches/ink@6.8.0.patch gives a key's updates discrete
+    // priority; at default priority React's scheduler could put the commit
+    // past the next key on a slow machine). useKeys (hooks/useKeys.tsx) makes
+    // that commit enough. A fixed gap (16 ms) was too short under load.
     setTimeout(next, 0);
   };
   // A read can end inside a character's UTF-8 bytes; the decoder keeps them for the next one.

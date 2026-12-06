@@ -50,6 +50,8 @@ const SECTION_TITLE: Record<Section, string> = {
   mine: "Your PRs",
 };
 
+const keyOf = (i: InboxItem) => `${i.pr.repository}/${i.pr.id}`;
+
 const label = (repos: readonly string[]) =>
   repos.length === 1 ? repos[0] : `${repos.length} repositories`;
 
@@ -81,6 +83,8 @@ export function HomeApp({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [section, setSection] = useState<Section>("awaiting");
   const [cursor, setCursor] = useState(0);
+  // The selected PR, so a refresh that reorders the rows keeps it under the cursor.
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const filterBox = useFilter();
   const { filter } = filterBox;
   const [note, setNote] = useState<string | null>(startNote ?? null);
@@ -99,7 +103,8 @@ export function HomeApp({
       setInbox(listed);
       const items = await loadAllDetails(
         listed.items,
-        actions.details,
+        // A superseded refresh stops loading details it will never show.
+        (item) => (current() ? actions.details(item) : Promise.resolve(item)),
         actions.concurrency,
         (d) => {
           if (!current()) return;
@@ -120,7 +125,7 @@ export function HomeApp({
   async function open(target: readonly string[]) {
     const gen = ++generation.current;
     setInbox(null);
-    setCursor(0);
+    moveTo(0);
     // A cache that cannot be read is only a slower start.
     const cached = await actions.cached(target).catch(() => undefined);
     if (gen !== generation.current) return;
@@ -140,8 +145,19 @@ export function HomeApp({
       i.section === section &&
       (i.pr.title.toLowerCase().includes(needle) || i.pr.repository.toLowerCase().includes(needle)),
   );
-  const index = Math.max(Math.min(cursor, rows.length - 1), 0);
+  const found = selectedKey === null ? -1 : rows.findIndex((i) => keyOf(i) === selectedKey);
+  // Gone from the rows (merged, approved, filtered out): the row now at its place.
+  const index = found >= 0 ? found : Math.max(Math.min(cursor, rows.length - 1), 0);
   const selected = rows[index];
+  useEffect(() => {
+    if (index !== cursor) setCursor(index);
+    const key = selected ? keyOf(selected) : null;
+    if (key !== selectedKey) setSelectedKey(key);
+  });
+  const moveTo = (i: number) => {
+    setCursor(i);
+    setSelectedKey(null);
+  };
 
   /** Where Esc goes from a picked repository: the watch list as it is now, else the start. */
   function back(): readonly string[] | undefined {
@@ -180,21 +196,22 @@ export function HomeApp({
         onRepository?.(undefined);
       } else if (key.tab || input === "]" || input === "[") {
         setSection(section === "awaiting" ? "mine" : "awaiting");
-        setCursor(0);
+        moveTo(0);
       } else if (input === "R") {
-        if (repos && !refreshing) void refresh(repos);
+        // A newer refresh replaces one still running, whose result is then dropped.
+        if (repos) void refresh(repos);
       } else if (input === "r" || (key.ctrl && input === "r")) setView({ kind: "picker" });
       else if (input === "/") {
         filterBox.start();
-        setCursor(0);
+        moveTo(0);
       } else if (input === "j" || key.downArrow) {
-        setCursor(Math.min(index + 1, Math.max(rows.length - 1, 0)));
+        moveTo(Math.min(index + 1, Math.max(rows.length - 1, 0)));
       } else if (input === "k" || key.upArrow) {
-        setCursor(Math.max(index - 1, 0));
+        moveTo(Math.max(index - 1, 0));
       } else if (isTop(input, key)) {
-        setCursor(0);
+        moveTo(0);
       } else if (isBottom(input, key)) {
-        setCursor(Math.max(rows.length - 1, 0));
+        moveTo(Math.max(rows.length - 1, 0));
       } else if (selected && key.return) {
         setView({
           kind: "review",
