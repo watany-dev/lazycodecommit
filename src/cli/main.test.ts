@@ -1510,6 +1510,51 @@ describe("writes to a PR that is no longer open", () => {
   });
 });
 
+const twoOpen = () =>
+  fakeApi([pullRequest({ id: "5", destinationBranch: "release" }), pullRequest({ id: "3" })]);
+
+describe("several open PRs from the current branch and no id", () => {
+  it.each([
+    [["pr", "comment", "-b", "x"]],
+    [["pr", "approve"]],
+    [["pr", "merge", "--ff"]],
+    [["pr", "close"]],
+    [["pr", "view"]],
+    [["pr", "status"]],
+  ])("%j refuses, lists the candidates and writes nothing", async (args) => {
+    const a = twoOpen();
+    const r = await cli(args, { api: a });
+    expect(r.code).toBe(2);
+    expect(r.out).toBe("");
+    expect(r.err.split("\n")[0]).toBe(
+      "lazycc: Several open pull requests from topic in demo: #5 (into release), #3 (into main). Pass a pull request id.",
+    );
+    expect(a.writes).toEqual([]);
+  });
+
+  it("lists the candidates as JSON with --json", async () => {
+    const a = twoOpen();
+    const r = await cli(["pr", "merge", "--ff", "--json"], { api: a });
+    expect(r.code).toBe(2);
+    expect(json(r.out)).toMatchObject({
+      ambiguous: true,
+      pullRequests: [
+        { id: "5", sourceBranch: "topic", destinationBranch: "release" },
+        { id: "3", sourceBranch: "topic", destinationBranch: "main" },
+      ],
+    });
+    expect(json(r.out).pullRequests[0].url).toContain("/pull-requests/5/details");
+    expect(r.err).toContain("Several open pull requests from topic in demo");
+    expect(a.writes).toEqual([]);
+  });
+
+  it("acts on the PR whose id is given", async () => {
+    const a = twoOpen();
+    expect((await cli(["pr", "merge", "3", "--ff"], { api: a })).code).toBe(0);
+    expect(a.writes).toEqual(["merge 3 fast-forward"]);
+  });
+});
+
 describe("completion", () => {
   it("prints a script for each shell without touching config or AWS", async () => {
     for (const shell of ["bash", "zsh", "fish"]) {

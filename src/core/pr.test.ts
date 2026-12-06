@@ -9,6 +9,7 @@ import { fakeApi, fakeGit, pullRequest } from "../testing/fakes.js";
 import type { RepoContext } from "./context.js";
 import { UsageError, UserError } from "./errors.js";
 import {
+  AmbiguousPullRequestError,
   type CreateOptions,
   checkoutPullRequest,
   consoleUrl,
@@ -503,6 +504,29 @@ describe("resolvePullRequest", () => {
       resolvePullRequest(undefined, deps({ git: { currentBranch: async () => null } }).d),
     ).rejects.toThrow("HEAD is detached");
   });
+
+  it("refuses to pick when the branch has several open PRs", async () => {
+    const api = fakeApi([
+      pullRequest({ id: "5", destinationBranch: "release" }),
+      pullRequest({ id: "9", sourceBranch: "other" }),
+      pullRequest({ id: "3" }),
+    ]);
+    const error = await resolvePullRequest(undefined, deps({ api }).d).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AmbiguousPullRequestError);
+    expect(error).toBeInstanceOf(UsageError);
+    expect((error as Error).message).toBe(
+      "Several open pull requests from topic in demo: #5 (into release), #3 (into main). Pass a pull request id.",
+    );
+    expect((error as AmbiguousPullRequestError).candidates.map((pr) => pr.id)).toEqual(["5", "3"]);
+  });
+
+  it("takes an id even when the branch has several open PRs", async () => {
+    const api = fakeApi([
+      pullRequest({ id: "5", destinationBranch: "release" }),
+      pullRequest({ id: "3" }),
+    ]);
+    expect((await resolvePullRequest("3", deps({ api }).d)).id).toBe("3");
+  });
 });
 
 describe("pullRequestStatus", () => {
@@ -519,6 +543,16 @@ describe("pullRequestStatus", () => {
 
   it("reports no PR", async () => {
     expect(await pullRequestStatus(deps().d)).toEqual({ branch: "topic" });
+  });
+
+  it("refuses to pick when the branch has several open PRs", async () => {
+    const api = fakeApi([
+      pullRequest({ id: "5", destinationBranch: "release" }),
+      pullRequest({ id: "3" }),
+    ]);
+    await expect(pullRequestStatus(deps({ api }).d)).rejects.toBeInstanceOf(
+      AmbiguousPullRequestError,
+    );
   });
 
   it("needs a clone", async () => {

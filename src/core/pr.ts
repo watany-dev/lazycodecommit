@@ -63,16 +63,44 @@ export function concurrency(config: Config): number {
   return config.concurrency ?? DEFAULT_CONCURRENCY;
 }
 
-/** The most recently active open PR from `head` (into `base`, when given). */
-async function findOpenPullRequest(
+/** The current branch has several open PRs (into different bases), and no id says which. */
+export class AmbiguousPullRequestError extends UsageError {
+  override name = "AmbiguousPullRequestError";
+  constructor(
+    branch: string,
+    repository: string,
+    readonly candidates: readonly PullRequest[],
+  ) {
+    const list = candidates.map((pr) => `#${pr.id} (into ${pr.destinationBranch})`).join(", ");
+    super(
+      `Several open pull requests from ${branch} in ${repository}: ${list}. Pass a pull request id.`,
+    );
+  }
+}
+
+/** The open PRs from `head` (into `base`, when given), most recently active first. */
+async function findOpenPullRequests(
   deps: Pick<PrDeps, "api" | "ctx" | "config">,
   head: string,
   base?: string,
-): Promise<PullRequest | undefined> {
+): Promise<PullRequest[]> {
   const prs = await listPullRequests({ state: "OPEN", limit: OPEN_SCAN_LIMIT }, deps);
-  return prs.find(
+  return prs.filter(
     (pr) => pr.sourceBranch === head && (base === undefined || pr.destinationBranch === base),
   );
+}
+
+/**
+ * The one open PR from the current branch. Picking the most recent of several
+ * would let any comment on one of them change which PR a write lands on.
+ */
+async function currentBranchPullRequest(
+  deps: Pick<PrDeps, "api" | "ctx" | "config" | "git">,
+): Promise<{ branch: string; pr?: PullRequest }> {
+  const branch = await currentBranchOfClone(deps);
+  const prs = await findOpenPullRequests(deps, branch);
+  if (prs.length > 1) throw new AmbiguousPullRequestError(branch, deps.ctx.repository, prs);
+  return prs[0] ? { branch, pr: prs[0] } : { branch };
 }
 
 export interface CreateOptions {
@@ -134,7 +162,7 @@ export async function createPullRequest(opts: CreateOptions, deps: PrDeps): Prom
     );
   }
 
-  const existing = await findOpenPullRequest(deps, head, base);
+  const [existing] = await findOpenPullRequests(deps, head, base);
   if (existing) return { kind: "exists", pr: existing };
 
   let draft: Draft;
@@ -286,8 +314,7 @@ export async function resolvePullRequest(
   deps: Pick<PrDeps, "api" | "ctx" | "config" | "git">,
 ): Promise<PullRequest> {
   if (id !== undefined) return getPullRequest(id, deps);
-  const branch = await currentBranchOfClone(deps);
-  const pr = await findOpenPullRequest(deps, branch);
+  const { branch, pr } = await currentBranchPullRequest(deps);
   if (!pr) throw new UserError(`No open pull request from ${branch} in ${deps.ctx.repository}.`);
   return pr;
 }
@@ -326,8 +353,7 @@ export async function pullRequestStatus(
 ): Promise<PrStatus> {
   if (!deps.ctx.clone)
     throw notInClone(deps.ctx, "pr status works inside a clone of the repository");
-  const branch = await currentBranchOfClone(deps);
-  const pr = await findOpenPullRequest(deps, branch);
+  const { branch, pr } = await currentBranchPullRequest(deps);
   if (!pr) return { branch };
   const [approvers, rules, mergeable] = await Promise.all([
     deps.api.approvers(pr),
@@ -451,7 +477,7 @@ export async function reopenPullRequest(
   if (from.status === "OPEN") throw new UserError(`#${id} is already open.`);
   if (from.isMerged)
     throw new UserError(`#${id} is merged, and a merged pull request cannot be reopened.`);
-  const existing = await findOpenPullRequest(deps, from.sourceBranch, from.destinationBranch);
+  const [existing] = await findOpenPullRequests(deps, from.sourceBranch, from.destinationBranch);
   if (existing) return { kind: "exists", pr: existing };
   for (const [what, branch] of [
     ["source", from.sourceBranch],

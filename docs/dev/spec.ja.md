@@ -95,6 +95,7 @@ git が知らないことだけを扱い、git でできることは git に任�
 - 終了コードは 0 が成功、1 が実行時エラー、2 が引数の誤り。
 - 読み手が途中でパイプを閉じたとき(lazycc pr list | head -1 など)は、何も出さずに終了コード 0 で終わる。
 - pr comment、approve、merge、close、edit の ID 省略時は、pr view と同じく現在のブランチの PR を対象にする。approve、merge、close、edit はマージ済みや閉じた PR には API を呼ばずに終了コード 1 で断る。
+- 現在のブランチをソースとする OPEN な PR が複数ある(ベースが違う PR など)とき、ID を省略した pr view、status、comment、approve、merge、close、edit はどれも選ばず、何も書き込まずに引数の誤り(終了コード 2)で断る。メッセージには候補の ID とベースを並べ、ID の指定を促す。--json では {"ambiguous": true, "pullRequests": [...]}(要素は pr view --json の PR と同じ形、CI 結果なし)を標準出力にも出す。最近動いた方を選ぶと、別の PR へのコメント 1 つで書き込み先が変わるため。
 - pr comment の --reply-to、--edit、--delete に渡すコメント ID は、対象の PR のコメントでなければ書き込まずに終了コード 1 で断る。別の PR の ID を貼り間違えても、その PR に書き込まないため。ID は pr view --comments で出す。
 - 確認を出す操作(pr comment --delete、branch delete)は、端末でなければ --yes がないと API を呼ばずに終了コード 2 で断る。
 - pr drafts --submit は、途中で拒否されて止まったときと、行がずれた下書きを残したときに終了コード 1 で終わる。残った下書きは TUI の下書き一覧(D)で直す。
