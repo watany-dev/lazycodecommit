@@ -33,13 +33,13 @@ let lag = 0;
 const now = () => Date.now() / 1000 - lag;
 const b64 = (buf) => Buffer.from(buf).toString("base64");
 const strip = (ref) => ref.replace("refs/heads/", "");
-const glob = (pattern, text) =>
-  new RegExp(
-    `^${pattern
-      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-      .replaceAll("*", ".*")
-      .replaceAll("?", ".")}$`,
-  ).test(text);
+// * and ? as in approval pool ARNs; no RegExp, so patterns are taken literally.
+const glob = (p, t) =>
+  p === ""
+    ? t === ""
+    : p[0] === "*"
+      ? glob(p.slice(1), t) || (t !== "" && glob(p, t.slice(1)))
+      : t !== "" && (p[0] === "?" || p[0] === t[0]) && glob(p.slice(1), t.slice(1));
 
 /**
  * Approval pool matching as the AWS CLI reference describes it: the short form
