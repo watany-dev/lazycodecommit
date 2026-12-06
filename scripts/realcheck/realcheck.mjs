@@ -758,6 +758,9 @@ async function lastActivity() {
       approved ? "PASS" : "DIFF",
       JSON.stringify(states.out?.approvals ?? states.name),
     );
+    if (approved) await shortPool(id);
+    else
+      record("pool.short", "Short pool form checks", "SKIP", "the other identity did not approve");
     await step("other", "revoke (lazycc pr approve --revoke)", async () => {
       const r = lazy(
         "pr approve --revoke as other",
@@ -1012,6 +1015,79 @@ async function approvals() {
         approvalState: "REVOKE",
       }),
     );
+}
+
+/**
+ * #153: which `CodeCommitApprovers:<account>:<name>` rules count the other
+ * identity's approval. lazycc (core/inbox.ts matchesMember) follows the AWS CLI
+ * reference: user/[path/]<name> and federated-user/<name> count, a role session
+ * does not under its session name or role name, and a wildcard name is unknown.
+ */
+async function shortPool(id) {
+  const [type, ...rest] = state.other.split(":").slice(5).join(":").split("/");
+  const name = rest.at(-1);
+  if (!name) return record("pool.short", "Short pool form checks", "SKIP", `caller type ${type}`);
+  const cases =
+    type === "assumed-role"
+      ? [
+          ["session", name, false],
+          ["role", rest[0], false],
+          ["wildcard", `*${name}`, undefined],
+        ]
+      : [[type, name, type === "user" || type === "federated-user" ? true : undefined]];
+  const created = [];
+  try {
+    for (const [label, member] of cases) {
+      const r = await api(
+        `CreatePullRequestApprovalRule (pool ${label})`,
+        new cc.CreatePullRequestApprovalRuleCommand({
+          pullRequestId: id,
+          approvalRuleName: `realcheck-pool-${label}`,
+          approvalRuleContent: JSON.stringify({
+            Version: "2018-11-08",
+            Statements: [
+              {
+                Type: "Approvers",
+                NumberOfApprovalsNeeded: 1,
+                ApprovalPoolMembers: [`CodeCommitApprovers:${account}:${member}`],
+              },
+            ],
+          }),
+        }),
+      );
+      if (!r.ok) return record("pool.short", "Short pool form checks", "SKIP", ok(r));
+      created.push(label);
+    }
+    const ev = await api(
+      "EvaluatePullRequestApprovalRules (pool)",
+      new cc.EvaluatePullRequestApprovalRulesCommand({
+        pullRequestId: id,
+        revisionId: (await getPr(id)).revisionId,
+      }),
+    );
+    const satisfied = ev.out?.evaluation?.approvalRulesSatisfied ?? [];
+    for (const [label, , want] of cases) {
+      const counted = satisfied.includes(`realcheck-pool-${label}`);
+      const expect = want === undefined ? "no expectation" : want ? "counted" : "not counted";
+      record(
+        `pool.short.${label}`,
+        `The other identity's approval under CodeCommitApprovers:<ACCOUNT>:<${label} name> (#153)`,
+        !ev.ok ? "FAIL" : want === undefined ? "INFO" : counted === want ? "PASS" : "DIFF",
+        ev.ok
+          ? `${counted ? "counted" : "not counted"} (lazycc: ${expect}; core/inbox.ts matchesMember)`
+          : ok(ev),
+      );
+    }
+  } finally {
+    for (const label of created)
+      await api(
+        `DeletePullRequestApprovalRule (pool ${label})`,
+        new cc.DeletePullRequestApprovalRuleCommand({
+          pullRequestId: id,
+          approvalRuleName: `realcheck-pool-${label}`,
+        }),
+      );
+  }
 }
 
 /** ADR 0012: can the author override, and does an override outlive a push? */
