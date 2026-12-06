@@ -39,6 +39,8 @@ const remote = (name: string, tip: string, date: number) => ({
   author: "alice",
 });
 
+const listBranches = async () => ["feature", "main", "done", "more", "dropped"];
+
 describe("loadBranchTable in a clone", () => {
   const prs = [
     pullRequest({ id: "1", sourceBranch: "feature", sourceCommit: "f1" }),
@@ -71,6 +73,8 @@ describe("loadBranchTable in a clone", () => {
       remote("done", "d1", 2),
       remote("more", "m2", 5),
       remote("dropped", "x1", 4),
+      // Deleted on CodeCommit, not yet pruned here.
+      remote("stale", "s1", 6),
     ],
     aheadBehind: vi.fn(async (_base: string, head: string) =>
       head.endsWith("/more") ? Promise.reject(new Error("no base")) : { ahead: 2, behind: 1 },
@@ -78,7 +82,7 @@ describe("loadBranchTable in a clone", () => {
   };
 
   it("classifies branches by PR data and sorts the default first, then newest", async () => {
-    const table = await loadBranchTable(deps({ api: fakeApi(prs), git }));
+    const table = await loadBranchTable(deps({ api: fakeApi(prs, { listBranches }), git }));
     expect(table.defaultBranch).toBe("main");
     expect(table.rows.map((r) => [r.name, r.state, r.pr?.id])).toEqual([
       ["main", "none", undefined],
@@ -103,11 +107,14 @@ describe("loadBranchTable in a clone", () => {
   });
 
   it("marks a branch that an open PR targets, besides its own state", async () => {
-    const api = fakeApi([
-      ...prs,
-      pullRequest({ id: "5", sourceBranch: "feature", destinationBranch: "done" }),
-      pullRequest({ id: "6", status: "CLOSED", sourceBranch: "x", destinationBranch: "more" }),
-    ]);
+    const api = fakeApi(
+      [
+        ...prs,
+        pullRequest({ id: "5", sourceBranch: "feature", destinationBranch: "done" }),
+        pullRequest({ id: "6", status: "CLOSED", sourceBranch: "x", destinationBranch: "more" }),
+      ],
+      { listBranches },
+    );
     const table = await loadBranchTable(deps({ api, git }));
     const row = (n: string) => table.rows.find((r) => r.name === n);
     expect(row("done")).toMatchObject({ state: "merged", pr: { id: "2" }, target: { id: "5" } });
@@ -130,6 +137,41 @@ describe("loadBranchTable in a clone", () => {
     const table = await loadBranchTable(deps({ api, git }));
     expect(table).not.toHaveProperty("defaultBranch");
     expect(table.rows.every((r) => !r.isDefault && r.ahead === undefined)).toBe(true);
+  });
+});
+
+describe("loadBranchTable in a single-branch clone (git clone --depth 1)", () => {
+  it("lists every branch CodeCommit has, with git's tip and date where it has one", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "lazycc-branch-")));
+    try {
+      const bare = join(dir, "origin.git");
+      sh(dir, "init", "-q", "--bare", "-b", "main", bare);
+      const work = join(dir, "work");
+      sh(dir, "init", "-q", "-b", "main", work);
+      const commit = ["-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q"];
+      sh(work, ...commit, "--allow-empty", "-m", "i");
+      sh(work, "push", "-q", bare, "main", "main:feature", "main:topic");
+      sh(dir, "clone", "-q", "--depth", "1", `file://${bare}`, "shallow");
+      const tip = sh(bare, "rev-parse", "main").trim();
+      const api = fakeApi([], {
+        listBranches: async () => ["main", "feature", "topic"],
+        branchCommit: async (_r, b) => sh(bare, "rev-parse", b).trim(),
+      });
+      const table = await loadBranchTable({
+        api,
+        git: createGit(join(dir, "shallow")),
+        ctx: { repository: "demo", clone: { root: join(dir, "shallow") } },
+        config: {},
+      });
+      expect(table.rows.map((r) => [r.name, r.tip, r.lastCommit?.author])).toEqual([
+        ["main", tip, "t"],
+        ["feature", tip, undefined],
+        ["topic", tip, undefined],
+      ]);
+      expect(table.rows[1]).not.toHaveProperty("ahead");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -299,7 +341,8 @@ describe("branchActions", () => {
         void calls.push(`fetch ${r.join(" ")} ${o?.quiet}`),
       switchBranch: async (b: string, o?: { quiet?: boolean; track?: string }) =>
         void calls.push(`switch ${b} ${o?.quiet} ${o?.track}`),
-      resolveCommit: async (ref: string) => (ref === "refs/heads/x" ? "t" : null),
+      resolveCommit: async (ref: string) =>
+        ref.endsWith("/x") || ref.endsWith("origin/y") ? "t" : null,
     };
     const actions = branchActions(deps({ git }), "us-west-2");
     expect(actions.repository).toBe("demo");
@@ -333,6 +376,47 @@ describe("branchActions", () => {
       await actions.switchBranch?.({ name: "topic", isDefault: false, tip: "t", state: "none" });
       expect(await git.currentBranch()).toBe("topic");
       expect(sh(work, "config", "branch.topic.remote").trim()).toBe("origin");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("fetches a branch a single-branch clone does not track before switching to it", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "lazycc-branch-")));
+    try {
+      const bare = join(dir, "origin.git");
+      sh(dir, "init", "-q", "--bare", "-b", "main", bare);
+      const work = join(dir, "work");
+      sh(dir, "init", "-q", "-b", "main", work);
+      sh(
+        work,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@e",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "i",
+      );
+      sh(work, "push", "-q", bare, "main", "main:feature");
+      sh(dir, "clone", "-q", "--depth", "1", `file://${bare}`, "shallow");
+      const clone = join(dir, "shallow");
+      const actions = branchActions(
+        {
+          api: fakeApi(),
+          git: createGit(clone),
+          ctx: { repository: "demo", clone: { root: clone } },
+          config: {},
+        },
+        "us-west-2",
+      );
+      const tip = sh(bare, "rev-parse", "feature").trim();
+      await actions.switchBranch?.({ name: "feature", isDefault: false, tip, state: "none" });
+      expect(sh(clone, "branch", "--show-current").trim()).toBe("feature");
+      expect(sh(clone, "rev-parse", "HEAD").trim()).toBe(tip);
+      expect(sh(clone, "config", "branch.feature.merge").trim()).toBe("refs/heads/feature");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
