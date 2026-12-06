@@ -26,6 +26,7 @@ const ROWS: BranchRow[] = [
   },
   { name: "done", isDefault: false, tip: "d", state: "merged", pr: { id: "7", title: "Old" } },
   { name: "wip", isDefault: false, tip: "w", state: "none" },
+  { name: "release", isDefault: false, tip: "r", state: "none", target: { id: "42", title: "x" } },
 ];
 
 function actions(over: Partial<BranchActions> = {}): BranchActions {
@@ -162,11 +163,27 @@ describe("BranchesApp", () => {
     expect(a.deleteBranch).toHaveBeenCalledWith(ROWS[2]);
   });
 
+  it("refuses the destination of an open PR, and shows it in the table", async () => {
+    const { lastFrame, stdin, a } = await setup();
+    expect(lastFrame()).toContain("target of #42");
+    await press(stdin, ">", "d");
+    expect(lastFrame()).toContain("release is the destination of an open pull request (#42).");
+    expect(a.deleteBranch).not.toHaveBeenCalled();
+  });
+
   it("deletes on y too", async () => {
     const { lastFrame, stdin, a } = await setup();
     await press(stdin, "j", "j", "d", "y");
     await vi.waitFor(() => expect(lastFrame()).toContain("Deleted origin/done."));
     expect(a.deleteBranch).toHaveBeenCalledWith(ROWS[2]);
+  });
+
+  it("refuses the destination of an open PR, and shows it in the table", async () => {
+    const { lastFrame, stdin, a } = await setup();
+    expect(lastFrame()).toContain("target of #42");
+    await press(stdin, ">", "d");
+    expect(lastFrame()).toContain("release is the destination of an open pull request (#42).");
+    expect(a.deleteBranch).not.toHaveBeenCalled();
   });
 
   it("shows why an action failed", async () => {
@@ -252,11 +269,11 @@ describe("BranchesApp", () => {
   it("goes to the first and last branch with < > and Home End, and stays on Esc", async () => {
     const { lastFrame, stdin } = await setup();
     await press(stdin, ">");
-    expect(lastFrame()).toMatch(/> {3}wip/);
+    expect(lastFrame()).toMatch(/> {3}release/);
     await press(stdin, "<");
     expect(lastFrame()).toMatch(/> \* main/);
     await press(stdin, "\x1b[F");
-    expect(lastFrame()).toMatch(/> {3}wip/);
+    expect(lastFrame()).toMatch(/> {3}release/);
     await press(stdin, "\x1b[H", "\u001B");
     expect(lastFrame()).toMatch(/> \* main/);
     expect(exit).not.toHaveBeenCalled();
@@ -326,10 +343,10 @@ describe("BranchesApp, from mutation testing", () => {
     expect(cursorOn(lastFrame())).toEqual(["main"]);
     await press(stdin, "j", "\u001B[B");
     expect(cursorOn(lastFrame())).toEqual(["done"]);
-    await press(stdin, "j", "j");
-    expect(cursorOn(lastFrame())).toEqual(["wip"]);
+    await press(stdin, "j", "j", "j");
+    expect(cursorOn(lastFrame())).toEqual(["release"]);
     await press(stdin, "\u001B[A");
-    expect(cursorOn(lastFrame())).toEqual(["done"]);
+    expect(cursorOn(lastFrame())).toEqual(["wip"]);
   });
 
   it("starts a filter from the first match", async () => {

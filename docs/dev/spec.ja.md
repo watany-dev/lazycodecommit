@@ -194,7 +194,7 @@ lazycc branch は、各ブランチに PR があるか、消してよいかを1�
 |---|---|---|
 | ブランチ名 | デフォルトブランチには印を付ける | ListBranches、GetRepository |
 | 状態 | PR あり、マージ済み、PR なしのいずれか | PR 情報から判定 |
-| PR | ID、タイトル、承認ルールの充足 | GetPullRequest、EvaluatePullRequestApprovalRules |
+| PR | ID、タイトル、承認ルールの充足。デフォルト以外のブランチが OPEN の PR の行き先なら、その PR 番号も示す | GetPullRequest、EvaluatePullRequestApprovalRules |
 | ahead/behind | デフォルトブランチとの差 | git rev-list --left-right --count(clone 内のみ) |
 | 最終コミット | 日時と作者 | git for-each-ref(clone 内のみ) |
 
@@ -221,8 +221,8 @@ clone 内ではリモート追跡ブランチの情報を使う。R で git fetc
 | / | ブランチ名で絞り込む |
 
 - 削除は DeleteBranch API で行い、ローカルブランチには触れない。
-- デフォルトブランチと、OPEN の PR があるブランチは削除できない。
-- 削除の直前にブランチ先端と OPEN の PR を読み直す。表を読んだ後に先端が動いていたり PR が開かれていたりしたら、削除せずに再読み込みを促す。見ていないコミットや PR のソースを消さないため。
+- デフォルトブランチと、OPEN の PR のソースか行き先になっているブランチは削除できない。断るときは PR 番号を示す。
+- 削除の直前にブランチ先端と OPEN の PR を読み直す。表を読んだ後に先端が動いていたり PR が開かれていたりしたら、削除せずに再読み込みを促す。見ていないコミットや、PR のソース・行き先を消さないため。
 - lazycc branch delete <name> は同じ条件で断る。確認の文に先端のコミットを出し、答えた後に先端と OPEN の PR を読み直して、先端が動いていたり PR が開かれていたりしたら削除しない。
 - 非 TTY や --json 指定時は、同じ表をテキストか JSON で出す。
 

@@ -23,6 +23,8 @@ export interface BranchRow {
   readonly state: BranchState;
   /** The open PR, or for a merged branch the PR that merged it. */
   readonly pr?: { readonly id: string; readonly title: string };
+  /** An open PR whose destination is this branch; such a branch cannot be deleted. */
+  readonly target?: { readonly id: string; readonly title: string };
   /** Approval rules of the open PR. */
   readonly rules?: RuleEvaluation;
   /** Against the default branch; clone only. */
@@ -77,6 +79,7 @@ export async function loadBranchTable(deps: BranchDeps): Promise<BranchTable> {
       ? undefined
       : closed.find((pr) => pr.isMerged && pr.sourceBranch === b.name && pr.sourceCommit === b.tip);
     const pr = openPr ?? merged;
+    const target = open.find((p) => p.destinationBranch === b.name);
     const [rules, counts] = await Promise.all([
       openPr ? api.evaluateApprovalRules(openPr) : undefined,
       ctx.clone && defaultBranch && !isDefault
@@ -92,6 +95,7 @@ export async function loadBranchTable(deps: BranchDeps): Promise<BranchTable> {
       tip: b.tip,
       state: openPr ? "open" : merged ? "merged" : "none",
       ...(pr ? { pr: { id: pr.id, title: pr.title } } : {}),
+      ...(target ? { target: { id: target.id, title: target.title } } : {}),
       ...(rules ? { rules } : {}),
       ...counts,
       ...(b.lastCommit ? { lastCommit: b.lastCommit } : {}),
@@ -133,8 +137,9 @@ export async function deleteRemoteBranch(row: BranchRow, deps: BranchDeps): Prom
   if (row.state === "open") {
     throw new UserError(`${row.name} has an open pull request (#${row.pr?.id}).`);
   }
+  if (row.target) throw new UserError(destinationError(row.name, row.target.id));
   // The row can be minutes old: re-read the branch so the delete never drops
-  // commits pushed since, or the source of a PR opened since.
+  // commits pushed since, or either end of a PR opened since.
   const { api, ctx } = deps;
   const tip = await api.branchCommit(ctx.repository, row.name);
   if (tip === undefined) throw new UserError(`${row.name} no longer exists on CodeCommit.`);
@@ -187,6 +192,8 @@ async function refuseOpen(name: string, deps: BranchDeps): Promise<void> {
   const open = await listPullRequests({ state: "OPEN", limit: OPEN_SCAN_LIMIT }, deps);
   const pr = open.find((p) => p.sourceBranch === name);
   if (pr) throw new UserError(`${name} has an open pull request (#${pr.id}).`);
+  const into = open.find((p) => p.destinationBranch === name);
+  if (into) throw new UserError(destinationError(name, into.id));
 }
 
 async function deleteAndDrop(name: string, deps: BranchDeps): Promise<void> {
@@ -200,6 +207,9 @@ async function deleteAndDrop(name: string, deps: BranchDeps): Promise<void> {
   }
 }
 
+export const destinationError = (branch: string, id: string): string =>
+  `${branch} is the destination of an open pull request (#${id}).`;
+
 export function branchConsoleUrl(region: string, repository: string, branch: string): string {
   const path = branch.split("/").map(encodeURIComponent).join("/");
   return repositoryConsoleUrl(region, repository, `browse/refs/heads/${path}`);
@@ -210,6 +220,11 @@ export const STATE_LABEL: Record<BranchState, string> = {
   merged: "merged",
   none: "-",
 };
+
+/** Marks a branch an open PR merges into; the default branch goes without, as every PR targets it. */
+export function targetLabel(row: BranchRow): string {
+  return row.target && !row.isDefault ? `target of #${row.target.id}` : "";
+}
 
 /** The approval rules of a row's PR in a few characters, "" when it has none. */
 export function rulesSummary(rules: RuleEvaluation | undefined): string {
