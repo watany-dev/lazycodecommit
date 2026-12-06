@@ -52,28 +52,37 @@ const theme = {
 };
 
 const xtermDir = join(require.resolve("@xterm/xterm/package.json"), "..");
-const html = `<!DOCTYPE html><html><head><style>
-${readFileSync(join(xtermDir, "css/xterm.css"), "utf8")}
-body { margin: 0; background: ${theme.background}; }
-#t { display: inline-block; padding: 14px 16px; background: ${theme.background}; }
-</style></head><body><div id="t"></div>
-<script>${readFileSync(join(xtermDir, "lib/xterm.js"), "utf8")}</script>
-<script>
-  window.term = new Terminal({
-    cols: ${header.width}, rows: ${header.height},
-    fontFamily: "'JetBrains Mono', 'DejaVu Sans Mono', 'Noto Color Emoji', monospace",
-    fontSize: 14, lineHeight: 1.15, cursorBlink: false, cursorStyle: "bar", cursorInactiveStyle: "none",
-    allowProposedApi: true, theme: ${JSON.stringify(theme)},
-  });
-  term.open(document.getElementById("t"));
-  window.feed = (data) => new Promise((r) => term.write(data, r));
-</script></body></html>`;
-
 const dir = mkdtempSync(join(tmpdir(), "lazycc-demo-frames-"));
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
-  await page.setContent(html);
+  // Built from xterm.js's own files and a function, with no HTML string to inject into.
+  await page.addStyleTag({ path: join(xtermDir, "css/xterm.css") });
+  await page.addScriptTag({ path: join(xtermDir, "lib/xterm.js") });
+  await page.evaluate(
+    ({ cols, rows, colors }) => {
+      document.body.style.cssText = `margin: 0; background: ${colors.background}`;
+      const box = document.createElement("div");
+      box.id = "t";
+      box.style.cssText = `display: inline-block; padding: 14px 16px; background: ${colors.background}`;
+      document.body.append(box);
+      const term = new window.Terminal({
+        cols,
+        rows,
+        fontFamily: "'JetBrains Mono', 'DejaVu Sans Mono', 'Noto Color Emoji', monospace",
+        fontSize: 14,
+        lineHeight: 1.15,
+        cursorBlink: false,
+        cursorStyle: "bar",
+        cursorInactiveStyle: "none",
+        allowProposedApi: true,
+        theme: colors,
+      });
+      term.open(box);
+      window.feed = (data) => new Promise((r) => term.write(data, r));
+    },
+    { cols: header.width, rows: header.height, colors: theme },
+  );
   await page.evaluate(() => document.fonts.ready);
   const el = await page.$("#t");
   const list = [];
