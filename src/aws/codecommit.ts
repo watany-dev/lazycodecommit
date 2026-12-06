@@ -13,6 +13,7 @@ import {
   GetMergeConflictsCommand,
   GetPullRequestApprovalStatesCommand,
   GetPullRequestCommand,
+  GetPullRequestOverrideStateCommand,
   GetRepositoryCommand,
   ListBranchesCommand,
   ListPullRequestsCommand,
@@ -20,6 +21,7 @@ import {
   MergePullRequestByFastForwardCommand,
   MergePullRequestBySquashCommand,
   MergePullRequestByThreeWayCommand,
+  OverridePullRequestApprovalRulesCommand,
   PostCommentForPullRequestCommand,
   type PullRequest as SdkPullRequest,
   UpdatePullRequestApprovalStateCommand,
@@ -63,6 +65,12 @@ export interface RuleEvaluation {
   readonly overridden: boolean;
   readonly satisfied: readonly string[];
   readonly notSatisfied: readonly string[];
+}
+
+/** Who set the approval rules aside (GetPullRequestOverrideState). */
+export interface OverrideState {
+  readonly overridden: boolean;
+  readonly overrider?: string;
 }
 
 export interface NewPullRequest {
@@ -138,6 +146,9 @@ export interface CodeCommitApi {
   /** Posts a comment on the whole PR and returns its id. */
   postComment(pr: PullRequest, content: string): Promise<string>;
   setApproval(pr: PullRequest, approve: boolean): Promise<void>;
+  /** Sets the approval rules aside (true) or reapplies them (false), on the revision read. */
+  overrideApprovalRules(pr: PullRequest, override: boolean): Promise<void>;
+  overrideState(pr: PullRequest): Promise<OverrideState>;
   /** Refuses when the source branch has moved past `pr.sourceCommit`. */
   merge(pr: PullRequest, strategy: MergeStrategy): Promise<PullRequest>;
   close(pr: PullRequest): Promise<PullRequest>;
@@ -436,6 +447,29 @@ export function createCodeCommitApi(options: {
           approvalState: approve ? "APPROVE" : "REVOKE",
         }),
       );
+    },
+
+    async overrideApprovalRules(pr, override) {
+      await client.send(
+        new OverridePullRequestApprovalRulesCommand({
+          pullRequestId: pr.id,
+          revisionId: pr.revisionId,
+          overrideStatus: override ? "OVERRIDE" : "REVOKE",
+        }),
+      );
+    },
+
+    async overrideState(pr) {
+      const out = await client.send(
+        new GetPullRequestOverrideStateCommand({
+          pullRequestId: pr.id,
+          revisionId: pr.revisionId,
+        }),
+      );
+      return {
+        overridden: out.overridden ?? false,
+        ...(out.overrider ? { overrider: out.overrider } : {}),
+      };
     },
 
     async merge(pr, strategy) {

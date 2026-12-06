@@ -64,6 +64,7 @@ git が知らないことだけを扱い、git でできることは git に任�
 | lazycc pr comment [id] | PR にコメントする。本文は -b、-F、端末ではエディタ。閉じた PR にもコメントできる。--path と --line で行にコメントする(既定は変更後の行、--before で変更前の行)。--reply-to で返信、--edit で編集(エディタは元の本文から始める)、--delete で削除する。削除は端末では確認し、--yes で確認を省く | ID 指定で可 |
 | lazycc pr drafts [id] | レビュー画面で保存したコメントの下書きを一覧する。--submit で S と同じく投稿する | ID 指定で可 |
 | lazycc pr approve [id] | 承認する。--revoke で取り消す | ID 指定で可 |
+| lazycc pr override [id] | 満たされていない承認ルールを override する。--revoke で取り消す。満たされていないルールがなければ断る。すでにその状態なら何もせず終了コード 0(ADR 0012) | ID 指定で可 |
 | lazycc pr merge [id] | マージする。方式は --ff、--squash、--three-way のどれか1つで指定する。省略したときは設定の pr.mergeOption を使い、それもなければエラーにする。読んだ後にソースブランチが進んでいたら拒否する | ID 指定で可 |
 | lazycc pr close [id] | マージせずに閉じる | ID 指定で可 |
 | lazycc pr reopen <id> | 閉じた PR のブランチ、タイトル、説明で新しい PR を作る(PR の再オープンの節) | 可 |
@@ -288,6 +289,7 @@ lazycc browse は、clone していないリポジトリのツリーとファイ
 - 行番号つきの色分け unified diff と、コミット単位の表示切り替え。
 - コメントの閲覧、投稿、インラインコメント、返信、編集、削除、折りたたみ、リアクション。
 - 承認と取り消し、承認ルール評価の表示。
+- O で承認ルールの override と取り消し。確認では満たされていないルールの名前を出す。override 済みなら Rules 行に誰が override したかを出す(ADR 0012)。
 - マージ(Fast-forward、Squash、Three-way)、コンフリクト検出、クローズ。
 - アクティビティのタイムライン。
 
@@ -583,3 +585,4 @@ TypeScript と Ink を継続し、CLI と TUI が同じコア層を共有する�
 | コメントの下書き一括投稿 | フェーズ1〜4に入れず、その後に下書きを保存して 1 件ずつ投稿する形で入れる | [0007](../adr/0007-out-of-phase-features.md)、[0009](../adr/0009-comment-drafts.md) |
 | マージ方式の既定値 | フラグがなければ設定の `pr.mergeOption` を使う | [0008](../adr/0008-merge-option-default.md) |
 | Issue | 専用ブランチ `issues` の `issue/` にファイルで持ち、API だけで読み書きする | [0011](../adr/0011-issues-in-repository.md) |
+| 承認ルールの override | `pr override [--revoke]` とレビュー画面の `O`。満たされていないルールがなければ断り、merge は変えない | [0012](../adr/0012-approval-rule-override.md) |

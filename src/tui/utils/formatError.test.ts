@@ -200,7 +200,9 @@ describe("formatErrorMessage", () => {
     it("returns message for PullRequestApprovalRulesNotSatisfiedException", () => {
       expect(
         formatErrorMessage(makeError("PullRequestApprovalRulesNotSatisfiedException"), "merge"),
-      ).toBe("The pull request's approval rules are not satisfied yet.");
+      ).toBe(
+        "The pull request's approval rules are not satisfied yet. Get the approvals, or press O to override them.",
+      );
     });
 
     it("returns message for TipOfSourceReferenceIsDifferentException", () => {
