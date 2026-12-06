@@ -88,6 +88,45 @@ describe("resizing the terminal", () => {
   });
 });
 
+describe("long text at 80x24", () => {
+  it("keeps one row per branch when a branch name is long (#148)", async () => {
+    const w = world();
+    await w.repo("demo", { "README.md": "# demo\n" });
+    const long = `topic/${"y".repeat(70)}`;
+    await w.commit("demo", long, { "y.txt": "y\n" }, "long");
+    await w.pr("demo", long, "Long branch", { author: COLLEAGUE });
+    await w.commit("demo", "fix", { "f.txt": "f\n" }, "fix");
+    const t = w.open(["branch"], { cwd: await w.clone("demo"), cols: 80, rows: 24 });
+    await t.waitFor("topic/yyy");
+    expect(t.wrappedRows()).toEqual([]);
+    expect(t.screen()).toMatch(/^ > \* main/m);
+    expect(t.screen()).toMatch(/^ {5}topic\/y+…\s*PR .*#1 Long branch/m);
+    await t.press("q");
+    await t.waitForExit();
+  });
+
+  it("keeps the review screen within the terminal while a long comment is written (#149)", async () => {
+    const w = world();
+    await w.repo("demo", { "a.txt": "a\n" });
+    await w.commit("demo", "f", { "a.txt": "b\n" }, "change");
+    const id = await w.pr("demo", "f", "Short", { author: COLLEAGUE });
+    const t = w.open(["pr", "view", id, "--repo", "demo"], { cols: 80, rows: 24 });
+    await t.waitFor("+b");
+    await t.press("c");
+    await t.waitFor("New Comment:");
+    const text = `${"word ".repeat(199)}end`;
+    await t.write(text);
+    await t.waitFor(/word end/);
+    expect(header(t.screen())).toMatch(/^ PR #1: Short/);
+    expect(t.wrappedRows()).toEqual([]);
+    await t.press(KEY.enter);
+    await t.waitFor("Comments (1):");
+    await t.press("q");
+    await t.waitForExit();
+    expect((await w.comments(id)).map((c) => c.content)).toEqual([text]);
+  });
+});
+
 describe("text from CodeCommit that holds terminal escapes", () => {
   // A title, description, branch, file or comment is anyone's text. Drawn raw, an
   // escape could retitle the window, clear the screen or move the cursor (spec: 制御文字).
