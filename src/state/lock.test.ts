@@ -6,7 +6,7 @@ import { withLock } from "./lock.js";
 
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
-  return { ...real, stat: vi.fn(real.stat) };
+  return { ...real, open: vi.fn(real.open), stat: vi.fn(real.stat) };
 });
 
 let dir: string;
@@ -77,6 +77,71 @@ describe("withLock", () => {
     const work = vi.fn(async () => {});
     await withLock(path, work);
     expect(work).toHaveBeenCalledOnce();
+  });
+
+  it("leaves a lock that another waiter took over first", async () => {
+    // This waiter found the old lock stale, but by the time it breaks it,
+    // another one has replaced it with a fresh lock.
+    const path = join(dir, "x.json");
+    await fs.writeFile(`${path}.lock`, "");
+    vi.mocked(fs.stat).mockImplementationOnce(async () => {
+      setTimeout(() => fs.rm(`${path}.lock`), 50);
+      return { mtimeMs: 0 } as Awaited<ReturnType<typeof fs.stat>>;
+    });
+    const work = vi.fn(async () => {
+      expect(Date.now() - started).toBeGreaterThanOrEqual(40);
+    });
+    const started = Date.now();
+    await withLock(path, work);
+    expect(work).toHaveBeenCalledOnce();
+  });
+
+  it("waits while another waiter is breaking a stale lock", async () => {
+    const path = join(dir, "x.json");
+    await fs.writeFile(`${path}.lock`, "");
+    const old = new Date(Date.now() - 60_000);
+    await fs.utimes(`${path}.lock`, old, old);
+    await fs.writeFile(`${path}.lock.lock`, "");
+    setTimeout(async () => {
+      await fs.rm(`${path}.lock`);
+      await fs.rm(`${path}.lock.lock`);
+    }, 30);
+    const work = vi.fn(async () => {});
+    await withLock(path, work);
+    expect(work).toHaveBeenCalledOnce();
+    expect(await fs.readdir(dir)).toEqual([]);
+  });
+
+  it("removes a breaker left by a process that died while breaking", async () => {
+    const path = join(dir, "x.json");
+    const old = new Date(Date.now() - 60_000);
+    for (const file of [`${path}.lock`, `${path}.lock.lock`]) {
+      await fs.writeFile(file, "");
+      await fs.utimes(file, old, old);
+    }
+    const work = vi.fn(async () => {});
+    await withLock(path, work);
+    expect(work).toHaveBeenCalledOnce();
+    expect(await fs.readdir(dir)).toEqual([]);
+  });
+
+  it("passes on an error taking the breaker", async () => {
+    const path = join(dir, "x.json");
+    await fs.writeFile(`${path}.lock`, "");
+    const old = new Date(Date.now() - 60_000);
+    await fs.utimes(`${path}.lock`, old, old);
+    const real = vi.mocked(fs.open).getMockImplementation()!;
+    vi.mocked(fs.open).mockImplementation(async (file, ...rest) => {
+      if (String(file).endsWith(".lock.lock")) {
+        throw Object.assign(new Error("EACCES: denied"), { code: "EACCES" });
+      }
+      return real(file, ...rest);
+    });
+    try {
+      await expect(withLock(path, async () => {})).rejects.toThrow(/EACCES/);
+    } finally {
+      vi.mocked(fs.open).mockImplementation(real);
+    }
   });
 
   it("finishes when the lock is already gone after the work", async () => {

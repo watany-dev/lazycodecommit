@@ -53,6 +53,7 @@ export interface PullRequestSummary {
 export interface CommentThread {
   location: {
     filePath: string;
+    /** 0 for a comment on the file as a whole: CodeCommit leaves filePosition out. */
     filePosition: number;
     relativeFileVersion: "BEFORE" | "AFTER";
   } | null;

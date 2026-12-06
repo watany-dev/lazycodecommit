@@ -19,12 +19,7 @@ export async function withLock<T>(path: string, work: () => Promise<T>): Promise
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const age = await stat(lock).then(
-        (s) => Date.now() - s.mtimeMs,
-        () => 0,
-      );
-      // A lock from the future (the clock was set back) would otherwise never age.
-      if (Math.abs(age) > STALE_LOCK_MS) await rm(lock, { force: true });
+      if (await isStale(lock)) await breakStale(lock);
       else await sleep(5 + Math.random() * 10);
     }
   }
@@ -33,4 +28,26 @@ export async function withLock<T>(path: string, work: () => Promise<T>): Promise
   } finally {
     await rm(lock, { force: true });
   }
+}
+
+async function isStale(lock: string): Promise<boolean> {
+  const age = await stat(lock).then(
+    (s) => Date.now() - s.mtimeMs,
+    () => 0,
+  );
+  // A lock from the future (the clock was set back) would otherwise never age.
+  return Math.abs(age) > STALE_LOCK_MS;
+}
+
+/**
+ * Removes a stale lock. Two waiters can both find it stale; without a lock of
+ * its own the slower one would remove the lock the faster one has just made,
+ * and both would hold it. Breakers take turns and check the age again, so the
+ * slower one sees the fresh lock and waits instead. A breaker's lock left by a
+ * process that died is broken the same way, one level up.
+ */
+function breakStale(lock: string): Promise<void> {
+  return withLock(lock, async () => {
+    if (await isStale(lock)) await rm(lock, { force: true });
+  });
 }

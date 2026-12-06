@@ -102,6 +102,7 @@ CloudShell なら「アクション → ファイルのダウンロード」で�
 | --- | --- |
 | コメント（インライン・返信）、リアクション、タイトル変更、push、他人のコメント・承認・取り消しで `lastActivityDate` が動くか | ADR 0006 |
 | 他人から見て承認待ちに出るか、承認が ARN で記録されるか | ADR 0005 |
+| `CodeCommitApprovers:<アカウント>:<名前>` のルールが 2 つ目の identity の承認を数えるか（セッション名・ロール名・`*<セッション名>`。`--other-profile` が要る） | ADR 0005、#153、`core/inbox.ts` matchesMember |
 | `GetPullRequest` の応答に lazycc が読むフィールドがすべてあるか | `aws/codecommit.ts` toPullRequest |
 | 作成者が自分の PR の承認ルールを override できるか、評価と `GetPullRequestOverrideState` が override した人を返すか、push の後も override が残るか（「残る」なら ADR 0012 の Consequences を見直す）、取り消しでルールが戻るか | ADR 0012、`core/pr.ts` overridePullRequest |
 | 自分の PR の承認、fast-forward できないとき、ソースが動いたときのエラー名と案内 | #12、`aws/errors.ts` |
