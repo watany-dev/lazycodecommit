@@ -102,8 +102,10 @@ function globMatch(pattern: string, text: string): boolean {
 
 /**
  * Whether `me` can count toward an approval pool member. Members are either
- * ARN patterns with * and ?, or `CodeCommitApprovers:<account>:<name>`, which
- * names an IAM user or a role session in that account. Unknown forms return
+ * ARN patterns with * and ?, or `CodeCommitApprovers:<account>:<name>`. AWS
+ * documents the short form as counting the IAM user and the federated user
+ * named <name>, but not a role session named <name> unless the name has a
+ * wildcard, and does not say how such a wildcard matches. Unknown forms return
  * undefined so the caller can keep the PR (ADR 0005).
  */
 function matchesMember(member: string, me: string): boolean | undefined {
@@ -113,8 +115,9 @@ function matchesMember(member: string, me: string): boolean | undefined {
   const [, account, name] = short;
   const parts = me.split(":");
   if (parts[4] !== account) return false;
-  // user/path/Name or assumed-role/Role/Session: compare the names after the type.
-  return (parts.slice(5).join(":").split("/").slice(1) as string[]).includes(name as string);
+  if (/[*?]/.test(name as string)) return undefined;
+  const [type, ...rest] = parts.slice(5).join(":").split("/");
+  return (type === "user" || type === "federated-user") && rest.at(-1) === name;
 }
 
 /**
