@@ -11,10 +11,12 @@ export function processIo(): Io {
   const env = process.env;
   return {
     out: (line) => process.stdout.write(`${line}\n`),
+    write: (bytes) => process.stdout.write(bytes),
     err: (line) => process.stderr.write(`${line}\n`),
     env,
     cwd: process.cwd(),
     interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    outIsTerminal: Boolean(process.stdout.isTTY),
 
     async confirm(question) {
       const rl = createInterface({ input: process.stdin, output: process.stderr });

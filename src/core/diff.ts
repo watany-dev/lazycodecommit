@@ -5,17 +5,18 @@ import { computeSimpleDiff, type DiffRow } from "./lineDiff.js";
 
 const CONTEXT = 3;
 const SUBMODULE = "160000";
-const decoder = new TextDecoder();
 
 /**
  * The PR's changes as a unified diff, from the merge base to the source commit
  * like the review screen. Inside the clone it is git's own; outside, or when
- * git lacks the commits, it is built from the API in git's format.
+ * git lacks the commits, it is built from the API in git's format. Bytes, as
+ * git writes them: a file may be in any encoding, and a patch that does not
+ * match it byte for byte does not apply.
  */
 export async function pullRequestDiff(
   pr: PullRequest,
   deps: { api: CodeCommitApi; git?: Git },
-): Promise<string> {
+): Promise<Uint8Array> {
   const { api, git } = deps;
   const base = pr.mergeBase ?? pr.destinationCommit;
   if (git) {
@@ -44,14 +45,15 @@ export async function pullRequestDiff(
         return fileDiff(change, before, after);
       }),
   );
-  return files.join("");
+  return Buffer.concat(files);
 }
 
-function fileDiff(change: FileChange, before?: Uint8Array, after?: Uint8Array): string {
+function fileDiff(change: FileChange, before?: Uint8Array, after?: Uint8Array): Buffer {
   const { path } = change;
   const from = change.before ? `a/${path}` : "/dev/null";
   const to = change.after ? `b/${path}` : "/dev/null";
   const out = [`diff --git a/${path} b/${path}`];
+  let hunks: string[] = [];
   if (!change.before) out.push(`new file mode ${change.after?.mode}`);
   else if (!change.after) out.push(`deleted file mode ${change.before.mode}`);
   else if (change.before.mode !== change.after.mode)
@@ -60,20 +62,24 @@ function fileDiff(change: FileChange, before?: Uint8Array, after?: Uint8Array): 
     if ((before && isBinary(before)) || (after && isBinary(after))) {
       out.push(`Binary files ${from} and ${to} differ`);
     } else {
-      const rows = computeSimpleDiff(lines(before), lines(after));
-      const hunks = unifiedHunks(rows);
-      if (hunks.length > 0) out.push(`--- ${from}`, `+++ ${to}`, ...hunks);
+      hunks = unifiedHunks(computeSimpleDiff(lines(before), lines(after)));
+      if (hunks.length > 0) out.push(`--- ${from}`, `+++ ${to}`);
     }
   }
-  return `${out.join("\n")}\n`;
+  // Paths are UTF-8; the lines are the file's own bytes.
+  const header = Buffer.from(`${out.join("\n")}\n`);
+  if (hunks.length === 0) return header;
+  return Buffer.concat([header, Buffer.from(`${hunks.join("\n")}\n`, "latin1")]);
 }
 
 /**
- * The lines of a file. A last line without a newline keeps a "\n" (which no
- * line can otherwise hold), so it differs from the same line with one, as in git.
+ * The lines of a file, one character per byte (latin1), so that any encoding
+ * comes back out unchanged and a BOM stays. A last line without a newline keeps
+ * a "\n" (which no line can otherwise hold), so it differs from the same line
+ * with one, as in git.
  */
 function lines(bytes: Uint8Array | undefined): string[] {
-  const text = bytes ? decoder.decode(bytes) : "";
+  const text = bytes ? Buffer.from(bytes).toString("latin1") : "";
   if (text === "") return [];
   const split = text.split("\n");
   if (split.at(-1) === "") split.pop();
