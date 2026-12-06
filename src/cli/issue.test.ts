@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CodeCommitApi } from "../aws/codecommit.js";
 import type { Config } from "../state/config.js";
-import { fakeGit, fakeState } from "../testing/fakes.js";
+import { fakeGit, fakeReviewApi, fakeState } from "../testing/fakes.js";
 import { issueRepo } from "../testing/issueRepo.js";
 import { type Deps, run } from "./main.js";
 
@@ -35,6 +35,7 @@ async function cli(args: string[], setup: Setup) {
     },
     createGit: () => fakeGit(),
     createApi: async () => setup.api,
+    createReviewApi: async () => fakeReviewApi(),
     createCiApi: async () => ({ recentBuilds: async () => [], recentExecutions: async () => [] }),
     loadConfig: async () => setup.config ?? {},
     createState: () => fakeState(),
