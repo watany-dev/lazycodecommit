@@ -26,7 +26,7 @@ Nothing reaches AWS, `~/.aws`, `~/.config/lazycc` or git's global config.
 | File | Scenarios |
 | --- | --- |
 | `review.e2e.test.ts` | Inline comment on the right line, reply, reaction, approve, squash merge; close after confirming (and not on cancel); a source that moved refuses to merge with the guidance; a long burst of mixed text (Japanese, emoji with a modifier, a combining mark) posts exactly; a character split byte by byte across reads; Ctrl+C from a text box; drafts kept across quitting, posted once each, in order |
-| `home.e2e.test.ts` | Awaiting my approval vs my PRs, unread mark cleared by opening; an approved PR leaves "awaiting"; `R` shows PRs opened and closed elsewhere; `/` filter; `w` in the picker rewrites the config's `repos` |
+| `home.e2e.test.ts` | Awaiting my approval vs my PRs, unread mark cleared by opening; an approved PR leaves "awaiting"; `R` shows PRs opened and closed elsewhere, and keeps the cursor on its PR (#136); `/` filter; `w` in the picker rewrites the config's `repos` |
 | `branches.e2e.test.ts` | PR state per branch; `d` deletes on CodeCommit only after confirming; refuses the default branch and a branch with an open PR; `Space` switches the clone; `Enter` opens the PR; `o` runs `pr create` and opens the new PR |
 | `browse.e2e.test.ts` | Folders, files and back; `b` to another branch; scrolling a long file; a missing path |
 | `terminal.e2e.test.ts` | Resizing; the review screen within 80x24; escapes in titles, descriptions, file names and commit messages never reach the terminal (no retitle, clear or cursor move); credential and network errors before the first screen; the cursor and synchronized output restored on `q` and Ctrl+C; plain output off a terminal |

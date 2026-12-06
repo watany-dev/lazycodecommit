@@ -86,6 +86,33 @@ describe("home", () => {
     await t.waitForExit();
   });
 
+  it("keeps the cursor on its PR across R, and moves to the next when that PR leaves (#136)", async () => {
+    const w = world();
+    await twoRepos(w);
+    await w.commit("api", "feature/b", { "b.txt": "b\n" }, "add b");
+    const second = await w.pr("api", "feature/b", "Second change", { author: COLLEAGUE });
+    await w.needsApproval(second);
+    const t = w.open([]);
+    await t.waitFor("Second change");
+    await t.waitFor("Colleague change");
+    await t.moveTo("Colleague change");
+
+    // A newer PR lands above the cursor; the cursor stays on the PR it was on.
+    await w.commit("api", "feature/c", { "c.txt": "c\n" }, "add c");
+    await w.needsApproval(await w.pr("api", "feature/c", "Newest change", { author: COLLEAGUE }));
+    await t.press("R");
+    await t.waitFor("Awaiting your approval (3)");
+    expect(row(t.screen(), "Colleague change")).toMatch(/^ > /);
+
+    // The PR under the cursor is closed elsewhere: the cursor takes the row at its place.
+    await w.closePr("1");
+    await t.press("R");
+    await t.waitFor("Awaiting your approval (2)");
+    expect(t.screen()).toMatch(/^ > .*(Second change|Newest change)/m);
+    await t.press("q");
+    await t.waitForExit();
+  });
+
   it("filters with /, and Esc clears the filter", async () => {
     const w = world();
     await twoRepos(w);
