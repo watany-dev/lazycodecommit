@@ -946,6 +946,7 @@ async function runTop(top: TopStart, deps: Deps): Promise<number> {
           me,
           // Nothing to watch: the home opens on the repository picker.
           initial: watchedRepositories(top.flagRepo, config, cloneRepo),
+          cloneRepo,
           ci: homeCi,
         });
       })),
