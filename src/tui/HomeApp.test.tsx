@@ -63,7 +63,6 @@ function actions(over: Partial<HomeActions> = {}): HomeActions {
       ...i,
       items: i.items.map((x) => ({ ...x, unread: false })),
     })),
-    markSeen: vi.fn(),
     listRepositories: vi.fn(async () => ["demo", "infra", "sandbox"]),
     toggleWatch: vi.fn(async () => ["demo", "infra", "sandbox"]),
     consoleUrl: (pr) => `https://console/${pr.repository}/${pr.id}`,
@@ -479,14 +478,6 @@ describe("HomeApp", () => {
       }),
     );
     expect(lastFrame()).toContain("Add retry");
-  });
-
-  it("marks the PR read when coming back from its review", async () => {
-    const { lastFrame, stdin, a } = await setup();
-    await press(stdin, "\r");
-    await vi.waitFor(() => expect(lastFrame()).toContain("PR #11"));
-    await press(stdin, "\u001B");
-    await vi.waitFor(() => expect(a.markSeen).toHaveBeenCalledWith({ id: "11", authorArn: BOB }));
   });
 });
 

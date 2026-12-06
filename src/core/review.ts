@@ -19,8 +19,6 @@ import { UserError } from "./errors.js";
 import { alreadyOpen, concurrency, reopenPullRequest } from "./pr.js";
 import { printable } from "./text.js";
 
-export type { SeenPr };
-
 type LineEndings = "LF" | "CRLF" | "mixed";
 
 /**
@@ -58,8 +56,8 @@ function blobContent(bytes: Uint8Array): BlobContent {
 export type ReviewService = Omit<aws.ReviewApi, "getBlobContent"> & {
   readonly getBlobContent: (repositoryName: string, blobId: string) => Promise<BlobContent>;
 
-  /** Records that the user opened a PR, for the home screen's unread marks. */
-  readonly markSeen?: (pr: SeenPr) => void;
+  /** Records that the user has read the PR up to `at`, its lastActivityDate, for the home screen's unread marks. */
+  readonly markSeen?: (pr: SeenPr, at: Date) => void;
   /** The config's pr.mergeOption: the merge dialog starts on it. */
   readonly mergeStrategy?: MergeStrategy;
   /** Where unposted comments are kept; without it they last as long as the screen. */

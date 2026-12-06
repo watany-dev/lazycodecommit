@@ -106,12 +106,16 @@ export function App({ service, repository, start, onExit }: AppProps) {
   const approvalAction = useAsyncAction(
     async (state: "APPROVE" | "REVOKE") => {
       if (!prDetail?.pullRequestId || !prDetail?.revisionId) return;
+      const before = await activityBefore(prDetail);
       await service.updateApprovalState({
         pullRequestId: prDetail.pullRequestId,
         revisionId: prDetail.revisionId,
         approvalState: state,
       });
-      await reloadApprovals(prDetail.pullRequestId, prDetail.revisionId);
+      await Promise.all([
+        reloadApprovals(prDetail.pullRequestId, prDetail.revisionId),
+        markOwnWrite(prDetail, before),
+      ]);
     },
     (err, state?: "APPROVE" | "REVOKE") =>
       formatErrorMessage(err, "approval", state === "APPROVE" ? "approve" : "revoke"),
@@ -205,6 +209,8 @@ export function App({ service, repository, start, onExit }: AppProps) {
     setIsPostingDrafts(true);
     setDraftError(null);
     let moved = false;
+    let posted = 0;
+    let before: number | undefined;
     try {
       const result = await postPullRequestDrafts({
         service,
@@ -213,12 +219,14 @@ export function App({ service, repository, start, onExit }: AppProps) {
         current: () => draftsRef.current,
         save: (list) => storeDrafts(key, list),
         progress: (done, total) => setDraftProgress({ done, total }),
-        onTip: (tip) => {
+        onTip: (tip, pr) => {
+          before = pr.lastActivityDate?.getTime();
           const old = tipOf(prDetail);
           moved =
             old?.afterCommitId !== tip.afterCommitId || old?.beforeCommitId !== tip.beforeCommitId;
         },
       });
+      posted = result.posted;
       const movedLeft = result.remaining.filter((d) => d.problem?.kind === "moved").length;
       if (result.stopped?.problem) {
         setDraftError(
@@ -236,29 +244,63 @@ export function App({ service, repository, start, onExit }: AppProps) {
       setDraftProgress(null);
     }
     // New commits: show them, so moved drafts can be checked against the new diff.
-    if (moved) await loadPullRequestDetail(pullRequestId);
-    else await reloadComments(pullRequestId).catch(() => {});
+    const reload = moved
+      ? loadPullRequestDetail(pullRequestId)
+      : reloadComments(pullRequestId).catch(() => {});
+    await Promise.all([reload, posted > 0 && markOwnWrite(prDetail, before)]);
   }
 
-  // Read when opened, and again when left, so the user's own comments or
-  // approval made here do not mark the PR unread.
+  // Read up to the activity as loaded, not up to now, and not again when left:
+  // what others do while the screen is open is not on it (spec: 未読).
   // While a detail loads, prDetail still holds the PR opened before.
   const openId = screen === "prs" || loading ? undefined : prDetail?.pullRequestId;
   // With the author: PR ids repeat across accounts, and the ARN names the account.
   const openAuthor = prDetail?.authorArn;
+  const loadedActivity = (prDetail?.lastActivityDate ?? prDetail?.creationDate)?.getTime();
+  /** How far this screen has marked the open PR read, as a time. */
+  const readUpToRef = useRef<number | undefined>(undefined);
   useEffect(() => {
     const markSeen = service.markSeen;
-    if (!openId || !markSeen) return;
-    const pr = { id: openId, authorArn: openAuthor };
-    markSeen(pr);
-    return () => markSeen(pr);
-  }, [openId, openAuthor, service]);
+    readUpToRef.current = loadedActivity;
+    if (!openId || !markSeen || loadedActivity === undefined) return;
+    markSeen({ id: openId, authorArn: openAuthor }, new Date(loadedActivity));
+  }, [openId, openAuthor, loadedActivity, service]);
+
+  // The mark only feeds home's unread marker: a failed read leaves the PR unread.
+  const lastActivity = (id: string) =>
+    service
+      .getLastActivityDate(id)
+      .then((at) => at?.getTime())
+      .catch(() => undefined);
+
+  /** The PR's lastActivityDate before a write of the user's own; none when no mark follows. */
+  async function activityBefore(pr: PullRequest): Promise<number | undefined> {
+    return service.markSeen && pr.pullRequestId ? lastActivity(pr.pullRequestId) : undefined;
+  }
+
+  /**
+   * The user's own write moves lastActivityDate too. When nothing happened
+   * between what the screen marked read and the write (`before`), marks the PR
+   * read up to the date read back right after it, so the PR does not come back
+   * unread. Otherwise someone else's activity is still unread, and stays so.
+   */
+  async function markOwnWrite(pr: PullRequest, before: number | undefined) {
+    const markSeen = service.markSeen;
+    const upTo = readUpToRef.current;
+    const id = pr.pullRequestId;
+    if (!markSeen || !id || before === undefined || upTo === undefined || before > upTo) return;
+    const at = await lastActivity(id);
+    if (at === undefined) return;
+    readUpToRef.current = Math.max(upTo, at);
+    markSeen({ id, authorArn: pr.authorArn }, new Date(at));
+  }
 
   /** A general comment, or an inline one at `location`. */
   const postCommentAction = useAsyncAction(
     async (content: string, location?: InlineLocation) => {
       const tip = tipOf(prDetail);
       if (!prDetail?.pullRequestId || !tip) return;
+      const before = await activityBefore(prDetail);
       await service.postComment({
         pullRequestId: prDetail.pullRequestId,
         repositoryName: selectedRepo,
@@ -266,7 +308,7 @@ export function App({ service, repository, start, onExit }: AppProps) {
         content,
         ...(location ? { location } : {}),
       });
-      await reloadComments(prDetail.pullRequestId);
+      await Promise.all([reloadComments(prDetail.pullRequestId), markOwnWrite(prDetail, before)]);
     },
     (err) => formatErrorMessage(err, "comment"),
   );
@@ -274,8 +316,9 @@ export function App({ service, repository, start, onExit }: AppProps) {
   const postReplyAction = useAsyncAction(
     async (inReplyTo: string, content: string) => {
       if (!prDetail?.pullRequestId) return;
+      const before = await activityBefore(prDetail);
       await service.postCommentReply({ inReplyTo, content });
-      await reloadComments(prDetail.pullRequestId);
+      await Promise.all([reloadComments(prDetail.pullRequestId), markOwnWrite(prDetail, before)]);
     },
     (err) => formatErrorMessage(err, "reply"),
   );
@@ -319,8 +362,9 @@ export function App({ service, repository, start, onExit }: AppProps) {
   const updateCommentAction = useAsyncAction(
     async (commentId: string, content: string) => {
       if (!prDetail?.pullRequestId) return;
+      const before = await activityBefore(prDetail);
       await service.updateComment({ commentId, content });
-      await reloadComments(prDetail.pullRequestId);
+      await Promise.all([reloadComments(prDetail.pullRequestId), markOwnWrite(prDetail, before)]);
     },
     (err) => formatErrorMessage(err, "edit"),
   );
@@ -328,8 +372,9 @@ export function App({ service, repository, start, onExit }: AppProps) {
   const deleteCommentAction = useAsyncAction(
     async (commentId: string) => {
       if (!prDetail?.pullRequestId) return;
+      const before = await activityBefore(prDetail);
       await service.deleteComment({ commentId });
-      await reloadComments(prDetail.pullRequestId);
+      await Promise.all([reloadComments(prDetail.pullRequestId), markOwnWrite(prDetail, before)]);
     },
     (err) => formatErrorMessage(err, "delete"),
   );

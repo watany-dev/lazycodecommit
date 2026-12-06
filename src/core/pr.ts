@@ -511,6 +511,8 @@ export interface EditOptions {
 
 export interface EditResult {
   readonly pr: PullRequest;
+  /** The PR as read before the update: for the unread mark (spec: 未読). */
+  readonly before: PullRequest;
   /** What was sent to CodeCommit; empty when the PR already said this. */
   readonly changed: readonly ("title" | "description")[];
 }
@@ -532,7 +534,8 @@ export async function editPullRequest(
   if (opts.title !== undefined && opts.title.trim() === "") {
     throw new UsageError("--title cannot be empty");
   }
-  let pr = await resolvePullRequest(id, deps);
+  const before = await resolvePullRequest(id, deps);
+  let pr = before;
   // CodeCommit answers PullRequestAlreadyClosedException.
   requireOpen(pr);
   // Trimmed and LF, as the editor gives text back: a description written with
@@ -564,5 +567,5 @@ export async function editPullRequest(
     }
     changed.push("description");
   }
-  return { pr, changed };
+  return { pr, before, changed };
 }

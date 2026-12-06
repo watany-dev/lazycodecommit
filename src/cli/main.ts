@@ -34,6 +34,7 @@ import { type HomeActions, homeActions } from "../core/home.js";
 import {
   fetchInbox,
   isPending,
+  isUnread,
   loadAllDetails,
   loadDetails,
   resolveMe,
@@ -41,8 +42,8 @@ import {
   watchedRepositories,
 } from "../core/inbox.js";
 import {
-  alreadyOpen,
   AmbiguousPullRequestError,
+  alreadyOpen,
   approvePullRequest,
   checkoutPullRequest,
   closePullRequest,
@@ -60,7 +61,7 @@ import {
 import { printable } from "../core/text.js";
 import { type Git, GitError } from "../git/git.js";
 import { type Config, ConfigError, configPath } from "../state/config.js";
-import { type LocalState, markSeen as markSeenIn, type SeenPr } from "../state/local.js";
+import { type LocalState, lastSeen, markSeen as markSeenIn, type SeenPr } from "../state/local.js";
 import type { ReviewRequest, TopRequest, TopViews } from "../tui/index.js";
 import { completionScript, SHELLS, type Shell } from "./completion.js";
 import {
@@ -674,6 +675,7 @@ async function runCommand(
           },
           { ...prDeps, review },
         );
+        await markOwnWrite(api, local, region, pr);
         if (json)
           print({
             ...commentActionJson(act, commentId),
@@ -710,6 +712,7 @@ async function runCommand(
           current: () => current,
           save: async (list) => (current = (await storage.save(key, list)).drafts),
         });
+        if (result.posted > 0) await markOwnWrite(api, local, region, pr);
         const moved = result.remaining.filter((d) => d.problem?.kind === "moved").length;
         if (json) {
           print({
@@ -734,6 +737,7 @@ async function runCommand(
       case "pr approve": {
         const approve = values["revoke"] !== true;
         const pr = await approvePullRequest(positionals[0], approve, prDeps);
+        await markOwnWrite(api, local, region, pr);
         if (json) print({ approved: approve, pullRequest: prJson(pr, region) });
         else
           done(
@@ -777,7 +781,7 @@ async function runCommand(
         return 0;
       }
       case "pr edit": {
-        const { pr, changed } = await editPullRequest(
+        const { pr, before, changed } = await editPullRequest(
           positionals[0],
           {
             ...optional("title", str(values, "title")),
@@ -786,6 +790,7 @@ async function runCommand(
           },
           prDeps,
         );
+        if (changed.length > 0) await markOwnWrite(api, local, region, before);
         if (json) print(prJson(pr, region));
         else if (changed.length === 0) io.err(`No changes to #${pr.id} ${printable(pr.title)}`);
         else done(`Updated the ${changed.join(" and ")} of #${pr.id} ${printable(pr.title)}`, pr);
@@ -1100,12 +1105,33 @@ function ciClient(deps: Deps, region: string | Promise<string>, profile: string 
   );
 }
 
-/** Opening a PR in any review screen counts as reading it on the home screen. */
+/** What a review screen shows of a PR counts as read on the home screen. */
 function markSeenFor(state: LocalState, region: string | Promise<string>) {
-  return (pr: SeenPr) => {
+  return (pr: SeenPr, at: Date) => {
     // The read mark only feeds home's ● marker; failing to save it is not an error.
-    void (async () => markSeenIn(state, await region, pr, new Date()))().catch(() => {});
+    void (async () => markSeenIn(state, await region, pr, at))().catch(() => {});
   };
+}
+
+/**
+ * The user's own write moves lastActivityDate too. When the PR, as read before
+ * the write, was not unread, marks it read up to the date read back right after
+ * the write, so it does not come back unread; when it was, someone else's
+ * activity is still unread, and stays so (spec: 未読).
+ */
+async function markOwnWrite(
+  api: CodeCommitApi,
+  state: LocalState,
+  region: string,
+  before: PullRequest,
+) {
+  // As for markSeenFor: a failed read or save only leaves the PR unread.
+  try {
+    const me = await resolveMe(api, state.identity);
+    if (isUnread(before, lastSeen(await state.seen.all(), region, before), me)) return;
+    const [after] = await api.getPullRequests([before.id], 1);
+    if (after) await markSeenIn(state, region, after, after.lastActivityDate);
+  } catch {}
 }
 
 /** drafts.json for the PRs of an account whose region is still being resolved. */

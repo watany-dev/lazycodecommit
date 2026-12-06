@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CiApi } from "../aws/ci.js";
 import type { Config } from "../state/config.js";
+import { markSeen } from "../state/local.js";
 import { fakeApi, fakeState, pullRequest } from "../testing/fakes.js";
 import { homeActions } from "./home.js";
 
@@ -97,7 +98,7 @@ describe("homeActions", () => {
     const items = await Promise.all(inbox.items.map(actions.details));
     expect(items[1]?.rules).toBeDefined();
     await actions.save({ ...inbox, items });
-    actions.markSeen(inbox.items[0]!.pr);
+    await markSeen(state, "us-east-1", inbox.items[0]!.pr, inbox.items[0]!.pr.lastActivityDate);
     await state.flush();
     const cached = await actions.cached(["b", "a"]);
     expect(cached?.items.map((i) => [i.pr.id, i.unread])).toEqual([
@@ -188,11 +189,9 @@ describe("homeActions", () => {
     expect(actions.watched()).toEqual(["a"]);
   });
 
-  it("ignores failures to save the cache or a read mark", async () => {
+  it("ignores failures to save the cache", async () => {
     const { state, actions } = setup(["a"]);
     Object.assign(state.cache, { set: fail });
-    Object.assign(state.seen, { mark: fail });
     await expect(actions.save(await actions.fetch(["a"]))).resolves.toBeUndefined();
-    expect(() => actions.markSeen({ id: "1" })).not.toThrow();
   });
 });

@@ -6,6 +6,7 @@ import { press, render } from "../testing/keys.js";
 import { App } from "./ReviewApp.js";
 
 const OLD_TIP = { destinationCommit: "dest1", sourceCommit: "src1" };
+const POSTED_AT = new Date("2026-12-01T10:05:00Z");
 
 function detail(tip = OLD_TIP, after = "x\ny\n") {
   return {
@@ -14,6 +15,7 @@ function detail(tip = OLD_TIP, after = "x\ny\n") {
       title: "fix: login",
       authorArn: "arn:aws:iam::111122223333:user/alice",
       revisionId: "rev",
+      lastActivityDate: new Date("2026-12-01T10:00:00Z"),
       pullRequestTargets: [
         { ...tip, destinationReference: "refs/heads/main", sourceReference: "refs/heads/fix" },
       ],
@@ -50,6 +52,8 @@ function setup(stored: CommentDraft[] = [], threads: unknown[] = []) {
     evaluateApprovalRules: vi.fn(async () => null),
     postComment: vi.fn(async () => ({ commentId: "new" })),
     postCommentReply: vi.fn(async () => ({ commentId: "new" })),
+    getLastActivityDate: vi.fn(async () => POSTED_AT),
+    markSeen: vi.fn(),
     drafts: storage,
   };
   const app = render(
@@ -163,6 +167,10 @@ describe("comment drafts on the review screen", () => {
     await see(t, "Drafts (0)");
     expect(t.saved.at(-1)).toEqual([]);
     expect(t.service.getComments).toHaveBeenCalled();
+    // The user's own comments do not bring the PR back unread (#127).
+    await vi.waitFor(() =>
+      expect(t.service.markSeen).toHaveBeenLastCalledWith(expect.anything(), POSTED_AT),
+    );
   });
 
   it("stops at a refusal, says how many went out, and keeps the rest", async () => {
@@ -188,6 +196,8 @@ describe("comment drafts on the review screen", () => {
     await see(t, "+z");
     await see(t, "1 draft points at a line that changed");
     expect(t.service.postComment).not.toHaveBeenCalled();
+    // Nothing of the user's went out: no read-back.
+    expect(t.service.getLastActivityDate).not.toHaveBeenCalled();
     await press(t, " ");
     await see(t, "Line moved");
     await press(t, "p");

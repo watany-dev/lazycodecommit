@@ -68,7 +68,7 @@ export interface IdentityStore {
   set(key: string, arn: string): Promise<void>;
 }
 
-/** When each PR was last opened, keyed by seenKey. */
+/** How far each PR has been read, as a lastActivityDate, keyed by seenKey. */
 interface SeenStore {
   all(): Promise<ReadonlyMap<string, Date>>;
   /** Keeps the later time; `replaces` is an older key for the same PR, removed. */
@@ -139,7 +139,7 @@ export function seenKey(region: string, pr: SeenPr): string {
 const legacySeenKey = (region: string, pr: SeenPr) => `${region}/${pr.id}`;
 
 /**
- * When the PR was last opened. A mark from an older version is still read, so
+ * How far the PR has been read. A mark from an older version is still read, so
  * an upgrade does not mark every PR unread; marking the PR replaces it.
  */
 export function lastSeen(
@@ -207,7 +207,7 @@ export function createLocalState(env: Env): LocalState {
     },
     seen: {
       async all() {
-        // A mark just made (leaving a review) must be in what the home reads next.
+        // A mark just made (in a review) must be in what the home reads next.
         await queue;
         const map = new Map<string, Date>();
         for (const [k, v] of Object.entries(await readObject(path("seen.json")))) {

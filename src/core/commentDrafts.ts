@@ -281,14 +281,17 @@ export async function postPullRequestDrafts(input: {
   readonly current: () => readonly CommentDraft[];
   readonly save: SubmitDeps["save"];
   readonly progress?: SubmitDeps["progress"];
-  /** Called with the tip the drafts are posted on, before any is. */
-  readonly onTip?: (tip: Commits) => void;
+  /**
+   * Called with the tip the drafts are posted on, before any is, and the PR as
+   * read then: its lastActivityDate is what the user's own posts follow (spec: 未読).
+   */
+  readonly onTip?: (tip: Commits, pr: PullRequest) => void;
 }): Promise<SubmitResult> {
   const { service, repository, pullRequestId } = input;
   const detail = await service.getPullRequestDetail(pullRequestId, repository);
   const tip = tipOf(detail.pullRequest);
   if (!tip) throw new Error("The pull request has no commits to comment on.");
-  input.onTip?.(tip);
+  input.onTip?.(tip, detail.pullRequest);
   const lineAt = await lineReader(input.current(), tip, detail.differences, async (blobId) => {
     const blob = await service.getBlobContent(repository, blobId);
     return "text" in blob ? blob.text : undefined;

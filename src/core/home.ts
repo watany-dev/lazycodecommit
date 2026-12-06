@@ -1,6 +1,6 @@
 import type { CodeCommitApi, PullRequest } from "../aws/codecommit.js";
 import { type Config, saveRepos } from "../state/config.js";
-import { type LocalState, markSeen, type SeenPr } from "../state/local.js";
+import type { LocalState } from "../state/local.js";
 import { type CiClient, type RepositoryRuns, repositoryRuns } from "./checks.js";
 import {
   fetchInbox,
@@ -30,8 +30,6 @@ export interface HomeActions {
   save(inbox: Inbox): Promise<void>;
   /** Re-reads seen.json and returns what re-marks an inbox: back from a review. */
   unreadMarker(): Promise<(inbox: Inbox) => Inbox>;
-  /** Marks a PR read now (spec: レビュー画面を開いた時点で既読). */
-  markSeen(pr: SeenPr): void;
   listRepositories(): Promise<string[]>;
   toggleWatch(repository: string): Promise<readonly string[]>;
   consoleUrl(pr: PullRequest): string;
@@ -86,10 +84,6 @@ export function homeActions(deps: HomeDeps): HomeActions {
     async unreadMarker() {
       const seen = await state.seen.all();
       return (inbox) => withUnread(inbox, region, seen);
-    },
-    markSeen(pr) {
-      // Losing one mark only leaves a PR marked unread.
-      markSeen(state, region, pr, new Date()).catch(() => {});
     },
     listRepositories() {
       listing ??= api.listRepositories();

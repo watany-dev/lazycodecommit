@@ -18,6 +18,7 @@ const {
   getBlobContent,
   getComments,
   getCommitsForPR,
+  getLastActivityDate,
   getMergeConflicts,
   getPullRequestActivity,
   getPullRequestDetail,
@@ -181,6 +182,21 @@ describe("listPullRequests", () => {
 
     await listPullRequests("my-service");
     expect(maxConcurrent).toBe(10);
+  });
+});
+
+describe("getLastActivityDate", () => {
+  it("reads the PR alone and returns its lastActivityDate", async () => {
+    const at = new Date("2026-12-01T10:00:00Z");
+    mockSend.mockResolvedValueOnce({ pullRequest: { pullRequestId: "42", lastActivityDate: at } });
+    expect(await getLastActivityDate("42")).toEqual(at);
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(mockSend.mock.calls[0]![0].input).toEqual({ pullRequestId: "42" });
+  });
+
+  it("returns undefined when the PR has none", async () => {
+    mockSend.mockResolvedValueOnce({});
+    expect(await getLastActivityDate("42")).toBeUndefined();
   });
 });
 
