@@ -2,10 +2,11 @@ import { PassThrough } from "node:stream";
 import * as fc from "fast-check";
 import { render, Text } from "ink";
 import type React from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { CommentInput } from "./components/CommentInput.js";
 import { FilterLine, useFilter } from "./components/FilterLine.js";
+import { TextField } from "./components/TextField.js";
 import { KeysProvider, useKeys } from "./hooks/useKeys.js";
 import { deliveries, keyStream, splitKeys } from "./keyStream.js";
 
@@ -203,6 +204,34 @@ describe("text fields behind keyStream", () => {
     await vi.waitFor(() => expect(t.frame()).toContain("> abc"), { timeout: 2000 });
     t.source.write("日本語");
     await vi.waitFor(() => expect(t.frame()).toContain("> abc日本語"), { timeout: 2000 });
+    t.app.unmount();
+  });
+
+  it("keeps every key of a chunk on a machine too slow for React's time slice", async () => {
+    // React's scheduler gives up its turn after 5 ms. A render and its effects
+    // that take longer (a loaded CloudShell) used to leave the commit for a later
+    // turn, after the next key had reached the handler from before the last one.
+    const busy = (ms: number) => {
+      const end = performance.now() + ms;
+      while (performance.now() < end) {}
+    };
+    function Slow({ text }: { readonly text: string }) {
+      busy(6);
+      useEffect(() => busy(6));
+      return <Text>{`> ${text}`}</Text>;
+    }
+    function Box() {
+      const [text, setText] = useState("");
+      return (
+        <>
+          <TextField value={text} onChange={setText} />
+          <Slow text={text} />
+        </>
+      );
+    }
+    const t = mount(<Box />);
+    t.source.write("abcdef");
+    await vi.waitFor(() => expect(t.frame()).toContain("> abcdef"), { timeout: 2000 });
     t.app.unmount();
   });
 

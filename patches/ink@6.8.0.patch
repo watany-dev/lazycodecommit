@@ -1,3 +1,21 @@
+diff --git a/build/hooks/use-input.js b/build/hooks/use-input.js
+index 1ea4320be03d198e4e3e6ca5166fe261f8ff5f35..4cec0f6603f238d8596df392acaf845c1cf7d630 100644
+--- a/build/hooks/use-input.js
++++ b/build/hooks/use-input.js
+@@ -108,8 +108,11 @@ const useInput = (inputHandler, options = {}) => {
+             }
+             // If app is not supposed to exit on Ctrl+C, then let input listener handle it
+             if (!(input === 'c' && key.ctrl) || !internal_exitOnCtrlC) {
+-                // @ts-expect-error TypeScript types for `batchedUpdates` require an argument, but React's codebase doesn't provide it and it works without it as expected.
+-                reconciler.batchedUpdates(() => {
++                // Backport of Ink 7: a key's updates get DiscreteEventPriority, so
++                // React commits them in a microtask. batchedUpdates is a no-op in
++                // react-reconciler 0.33 and left them at default priority, which
++                // the scheduler can put off past the next key.
++                reconciler.discreteUpdates(() => {
+                     inputHandler(input, key);
+                 });
+             }
 diff --git a/build/render-node-to-output.js b/build/render-node-to-output.js
 index f00a27842045de18edfc7fbd6c65467a1d6f641c..5d2acc0045a47c87bb2fe70824a3a5008cf186e5 100644
 --- a/build/render-node-to-output.js
