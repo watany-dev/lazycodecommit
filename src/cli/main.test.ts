@@ -1385,6 +1385,34 @@ describe("unread after the user's own write (#127)", () => {
     expect(state.seenAt.get(KEY)).toEqual(earlier);
   });
 
+  it.each([
+    ["pr comment", ["pr", "comment", "6"]],
+    ["pr edit", ["pr", "edit", "6"]],
+  ])("%s leaves a comment someone posts while the editor is open unread", async (_name, args) => {
+    const state = fakeState();
+    state.seenAt.set(KEY, before);
+    const during = new Date("2026-12-01T10:02:00Z");
+    let edited = false;
+    const pr = pullRequest({
+      id: "6",
+      title: "Old",
+      description: "Body",
+      lastActivityDate: before,
+    });
+    const a: FakeApi = fakeApi([pr], {
+      getPullRequests: async () => [
+        { ...pr, lastActivityDate: a.writes.length > 0 ? after : edited ? during : before },
+      ],
+    });
+    const edit = async (text: string) => {
+      edited = true;
+      return text.startsWith("Old") ? "New title\n\nBody\n" : "From the editor\n";
+    };
+    const r = await cli(args, { api: a, state, interactive: true, edit });
+    expect(r.code).toBe(0);
+    expect(state.seenAt.get(KEY)).toEqual(before);
+  });
+
   it("leaves someone else's unread activity unread", async () => {
     const state = fakeState();
     state.seenAt.set(KEY, new Date("2026-12-01T09:00:00Z"));
@@ -1406,6 +1434,27 @@ describe("unread after the user's own write (#127)", () => {
       ],
     });
     await cli(["pr", "comment", "6", "-b", "note"], { api: a, state });
+    expect(state.seenAt.get(KEY)).toEqual(after);
+  });
+
+  it("pr drafts --submit marks the PR read when saving fails after a draft was posted", async () => {
+    const state = fakeState();
+    state.seenAt.set(KEY, before);
+    state.draftLists.set(KEY, JSON.parse(JSON.stringify([general])));
+    const update = state.drafts.update;
+    let saves = 0;
+    state.drafts.update = async (k, change) => {
+      if (saves++ === 2) throw new Error("disk full");
+      return update(k, change);
+    };
+    const review = fakeReviewApi(commentsOf6(), detail("s1"));
+    const r = await cli(["pr", "drafts", "6", "--submit"], {
+      api: movingApi({}, review),
+      review,
+      state,
+    });
+    expect(review.writes).toHaveLength(1);
+    expect(r.code).toBe(1);
     expect(state.seenAt.get(KEY)).toEqual(after);
   });
 

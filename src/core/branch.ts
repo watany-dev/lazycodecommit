@@ -133,13 +133,18 @@ async function listBranches(deps: BranchDeps, concurrency: number): Promise<Bran
 }
 
 /** Deletes the branch on CodeCommit only; local branches are left alone (spec: 操作). */
+/** Why the table's d refuses the row as listed, before asking; undefined when it may ask. */
+export function deleteRefusal(row: BranchRow, config: Config): string | undefined {
+  if (row.isDefault) return `${row.name} is the default branch.`;
+  if (row.name === issueBranch(config)) return issueBranchError(row.name);
+  if (row.state === "open") return `${row.name} has an open pull request (#${row.pr?.id}).`;
+  if (row.target) return destinationError(row.name, row.target.id);
+  return undefined;
+}
+
 export async function deleteRemoteBranch(row: BranchRow, deps: BranchDeps): Promise<void> {
-  if (row.isDefault) throw new UserError(`${row.name} is the default branch.`);
-  refuseIssueBranch(row.name, deps.config);
-  if (row.state === "open") {
-    throw new UserError(`${row.name} has an open pull request (#${row.pr?.id}).`);
-  }
-  if (row.target) throw new UserError(destinationError(row.name, row.target.id));
+  const refused = deleteRefusal(row, deps.config);
+  if (refused) throw new UserError(refused);
   // The row can be minutes old: re-read the branch so the delete never drops
   // commits pushed since, or either end of a PR opened since.
   const { api, ctx } = deps;
@@ -170,7 +175,7 @@ export async function deleteBranchByName(
   ]);
   if (tip === undefined) throw new UserError(`${ctx.repository} has no branch named ${name}.`);
   if (name === defaultBranch) throw new UserError(`${name} is the default branch.`);
-  refuseIssueBranch(name, deps.config);
+  if (name === issueBranch(deps.config)) throw new UserError(issueBranchError(name));
   await refuseOpen(name, deps);
   if (deps.confirm) {
     const question = `Delete ${name} (${tip.slice(0, 7)}) on CodeCommit?`;
@@ -192,12 +197,8 @@ export async function deleteBranchByName(
 }
 
 /** Deleting it drops every issue; lazycc leaves that to a deliberate git push. */
-function refuseIssueBranch(name: string, config: Config): void {
-  if (name !== issueBranch(config)) return;
-  throw new UserError(
-    `${name} holds this repository's issues (ADR 0011). Delete it with git push origin --delete ${name} if you mean to drop them.`,
-  );
-}
+const issueBranchError = (name: string) =>
+  `${name} holds this repository's issues (ADR 0011). Delete it with git push origin --delete ${name} if you mean to drop them.`;
 
 async function refuseOpen(name: string, deps: BranchDeps): Promise<void> {
   const open = await listPullRequests({ state: "OPEN", limit: OPEN_SCAN_LIMIT }, deps);
@@ -218,7 +219,7 @@ async function deleteAndDrop(name: string, deps: BranchDeps): Promise<void> {
   }
 }
 
-export const destinationError = (branch: string, id: string): string =>
+const destinationError = (branch: string, id: string): string =>
   `${branch} is the destination of an open pull request (#${id}).`;
 
 export function branchConsoleUrl(region: string, repository: string, branch: string): string {
@@ -252,6 +253,8 @@ export interface BranchActions {
   /** `fetch` first runs `git fetch --prune origin` inside a clone (Ctrl+r). */
   load(opts: { readonly fetch: boolean }): Promise<BranchTable>;
   deleteBranch(row: BranchRow): Promise<void>;
+  /** Why d refuses the row, without asking first. */
+  refusal(row: BranchRow): string | undefined;
   /** `git switch`; inside a clone only. */
   readonly switchBranch?: (row: BranchRow) => Promise<void>;
   consoleUrl(branch: string): string;
@@ -266,6 +269,7 @@ export function branchActions(deps: BranchDeps, region: string): BranchActions {
       return loadBranchTable(deps);
     },
     deleteBranch: (row) => deleteRemoteBranch(row, deps),
+    refusal: (row) => deleteRefusal(row, deps.config),
     ...(ctx.clone
       ? {
           async switchBranch(row: BranchRow) {

@@ -216,7 +216,8 @@ export function App({ service, repository, start, onExit }: AppProps) {
     setIsPostingDrafts(true);
     setDraftError(null);
     let moved = false;
-    let posted = 0;
+    // A failure after the tip was read may follow a post of the user's own.
+    let mayHavePosted = false;
     let before: number | undefined;
     try {
       const result = await postPullRequestDrafts({
@@ -233,7 +234,7 @@ export function App({ service, repository, start, onExit }: AppProps) {
             old?.afterCommitId !== tip.afterCommitId || old?.beforeCommitId !== tip.beforeCommitId;
         },
       });
-      posted = result.posted;
+      mayHavePosted = result.posted > 0;
       const movedLeft = result.remaining.filter((d) => d.problem?.kind === "moved").length;
       if (result.stopped?.problem) {
         setDraftError(
@@ -245,6 +246,7 @@ export function App({ service, repository, start, onExit }: AppProps) {
         );
       }
     } catch (err) {
+      mayHavePosted = true;
       setDraftError(formatErrorMessage(err, "comment"));
     } finally {
       setIsPostingDrafts(false);
@@ -254,7 +256,7 @@ export function App({ service, repository, start, onExit }: AppProps) {
     const reload = moved
       ? loadPullRequestDetail(pullRequestId)
       : reloadComments(pullRequestId).catch(() => {});
-    await Promise.all([reload, posted > 0 && markOwnWrite(prDetail, before)]);
+    await Promise.all([reload, mayHavePosted && markOwnWrite(prDetail, before)]);
   }
 
   // Read up to the activity as loaded, not up to now, and not again when left:
@@ -350,9 +352,10 @@ export function App({ service, repository, start, onExit }: AppProps) {
       if (!prDetail?.pullRequestId) return;
       const before = await activityBefore(prDetail);
       await service.closePullRequest({ pullRequestId: prDetail.pullRequestId });
-      leaveClosedPullRequest(prDetail.pullRequestId);
-      // Marked so a reopen finds nothing unread on it but what others did (spec: 未読).
+      // Marked so a reopen finds nothing unread on it but what others did (spec: 未読),
+      // before leaving: home reads the marks when it comes back.
       await markOwnWrite(prDetail, before);
+      leaveClosedPullRequest(prDetail.pullRequestId);
     },
     (err) => formatErrorMessage(err, "close"),
   );

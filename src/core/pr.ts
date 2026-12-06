@@ -103,6 +103,19 @@ async function currentBranchPullRequest(
   return prs[0] ? { branch, pr: prs[0] } : { branch };
 }
 
+/**
+ * The PR as it is now: read right before a write of the user's own, after any
+ * editor or question, so what others did meanwhile stays unread (spec: 未読).
+ * Undefined when the read fails: the write goes ahead, and no mark follows.
+ */
+export async function reread(
+  pr: PullRequest,
+  deps: Pick<PrDeps, "api">,
+): Promise<PullRequest | undefined> {
+  const [now] = await deps.api.getPullRequests([pr.id], 1).catch(() => []);
+  return now;
+}
+
 export interface CreateOptions {
   readonly base?: string;
   readonly head?: string;
@@ -514,8 +527,8 @@ export interface EditOptions {
 
 export interface EditResult {
   readonly pr: PullRequest;
-  /** The PR as read before the update: for the unread mark (spec: 未読). */
-  readonly before: PullRequest;
+  /** The PR as read right before the update: for the unread mark (spec: 未読). */
+  readonly before: PullRequest | undefined;
   /** What was sent to CodeCommit; empty when the PR already said this. */
   readonly changed: readonly ("title" | "description")[];
 }
@@ -537,8 +550,8 @@ export async function editPullRequest(
   if (opts.title !== undefined && opts.title.trim() === "") {
     throw new UsageError("--title cannot be empty");
   }
-  const before = await resolvePullRequest(id, deps);
-  let pr = before;
+  const first = await resolvePullRequest(id, deps);
+  let pr = first;
   // CodeCommit answers PullRequestAlreadyClosedException.
   requireOpen(pr);
   // Trimmed and LF, as the editor gives text back: a description written with
@@ -556,6 +569,8 @@ export async function editPullRequest(
   checkLengths(draft);
 
   const changed: ("title" | "description")[] = [];
+  const unchanged = draft.title === current.title && draft.body === current.body;
+  const before = unchanged ? first : await reread(first, deps);
   if (draft.title !== current.title) {
     pr = await deps.api.updateTitle(pr, draft.title);
     changed.push("title");

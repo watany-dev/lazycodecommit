@@ -669,7 +669,7 @@ async function runCommand(
       }
       case "pr comment": {
         const act = action as CommentAction;
-        const { pr, commentId } = await commentOnPullRequest(
+        const { pr, before, commentId } = await commentOnPullRequest(
           positionals[0],
           act,
           {
@@ -678,7 +678,7 @@ async function runCommand(
           },
           { ...prDeps, review },
         );
-        await markOwnWrite(api, local, region, pr);
+        await markOwnWrite(api, local, region, before);
         if (json)
           print({
             ...commentActionJson(act, commentId),
@@ -708,14 +708,22 @@ async function runCommand(
         // reads lines the way they were shown when the drafts were written.
         const { createReviewService } = await import("../core/review.js");
         let current = stored.drafts;
+        // The PR as read before the first post; a failure after it may follow a post.
+        let before: PullRequest | undefined;
         const result = await postPullRequestDrafts({
           service: createReviewService(await review(), ctx.clone ? git : undefined),
           repository: pr.repository,
           pullRequestId: pr.id,
           current: () => current,
           save: async (list) => (current = (await storage.save(key, list)).drafts),
+          onTip: (_tip, read) => {
+            before = { ...pr, lastActivityDate: read.lastActivityDate ?? pr.lastActivityDate };
+          },
+        }).catch(async (error: unknown) => {
+          await markOwnWrite(api, local, region, before);
+          throw error;
         });
-        if (result.posted > 0) await markOwnWrite(api, local, region, pr);
+        if (result.posted > 0) await markOwnWrite(api, local, region, before);
         const moved = result.remaining.filter((d) => d.problem?.kind === "moved").length;
         if (json) {
           print({
@@ -1131,8 +1139,9 @@ async function markOwnWrite(
   api: CodeCommitApi,
   state: LocalState,
   region: string,
-  before: PullRequest,
+  before: PullRequest | undefined,
 ) {
+  if (!before) return;
   // As for markSeenFor: a failed read or save only leaves the PR unread.
   try {
     const me = await resolveMe(api, state.identity);

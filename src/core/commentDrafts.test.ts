@@ -574,6 +574,21 @@ describe("carryDrafts", () => {
     ]);
   });
 
+  it("says a copy stayed on the closed PR when removing it there fails", async () => {
+    const { state, storage } = setup([general()]);
+    const save = storage.save;
+    storage.save = async (key, list) => {
+      if (key.endsWith(FROM)) throw new Error("locked");
+      return save(key, list);
+    };
+    const r = await carryDrafts(storage, FROM, TO, "5");
+    expect(r).toEqual({ carried: 1, replies: 0, kept: true });
+    expect(parseDrafts(state.draftLists.get(`us-east-1/${TO}`))).toHaveLength(1);
+    expect(describeCarried(r, "5", "8")).toBe(
+      "Moved 1 draft from #5 to #8. A copy is still on #5: delete it there.",
+    );
+  });
+
   it("turns a reply, whose comment is on the closed PR, into a general comment quoting it", async () => {
     const { state, storage } = setup([reply()]);
     expect(await carryDrafts(storage, FROM, TO, "5")).toEqual({ carried: 1, replies: 1 });

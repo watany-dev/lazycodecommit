@@ -3,7 +3,7 @@ import type { PullRequest } from "../aws/codecommit.js";
 import type { CommentThread, ReviewApi } from "../aws/review.js";
 import type { DraftLocation } from "./commentDrafts.js";
 import { UsageError, UserError } from "./errors.js";
-import { commentBody, type PrDeps, resolvePullRequest } from "./pr.js";
+import { commentBody, type PrDeps, reread, resolvePullRequest } from "./pr.js";
 import { head, shortArn } from "./text.js";
 
 /** The calls the comment commands make beyond CodeCommitApi: the review screen's own. */
@@ -96,6 +96,8 @@ function pickAction(flags: CommentFlags, interactive: boolean): CommentAction {
 
 export interface CommentResult {
   readonly pr: PullRequest;
+  /** The PR as read right before the write: for the unread mark (spec: 未読). */
+  readonly before: PullRequest | undefined;
   readonly action: CommentAction;
   readonly commentId: string;
 }
@@ -120,7 +122,9 @@ export async function commentOnPullRequest(
   const pr = await resolvePullRequest(id, deps);
   if (action.kind === "comment") {
     const body = await commentBody(opts, "", deps);
-    if (!action.location) return { pr, action, commentId: await deps.api.postComment(pr, body) };
+    const before = await reread(pr, deps);
+    if (!action.location)
+      return { pr, before, action, commentId: await deps.api.postComment(pr, body) };
     const comment = await (await deps.review()).postComment({
       pullRequestId: pr.id,
       repositoryName: pr.repository,
@@ -129,15 +133,16 @@ export async function commentOnPullRequest(
       content: body,
       location: action.location,
     });
-    return { pr, action, commentId: idOf(comment) };
+    return { pr, before, action, commentId: idOf(comment) };
   }
   const review = await deps.review();
   switch (action.kind) {
     case "reply": {
       await findComment(pr, action.commentId, review);
       const body = await commentBody(opts, "", deps);
+      const before = await reread(pr, deps);
       const comment = await review.postCommentReply({ inReplyTo: action.commentId, content: body });
-      return { pr, action, commentId: idOf(comment) };
+      return { pr, before, action, commentId: idOf(comment) };
     }
     case "edit": {
       const old = await findComment(pr, action.commentId, review);
@@ -145,8 +150,9 @@ export async function commentOnPullRequest(
       const body = await commentBody(opts, old.content ?? "", deps);
       if (body === (old.content ?? "").trim())
         throw new UserError("Aborted: the comment is unchanged.");
+      const before = await reread(pr, deps);
       await review.updateComment({ commentId: action.commentId, content: body });
-      return { pr, action, commentId: action.commentId };
+      return { pr, before, action, commentId: action.commentId };
     }
     default: {
       const old = await findComment(pr, action.commentId, review);
@@ -155,8 +161,9 @@ export async function commentOnPullRequest(
       if (!action.yes && !(await deps.confirm(`Delete comment ${action.commentId} (${what})?`))) {
         throw new UserError("Aborted: the comment was not deleted.");
       }
+      const before = await reread(pr, deps);
       await review.deleteComment({ commentId: action.commentId });
-      return { pr, action, commentId: action.commentId };
+      return { pr, before, action, commentId: action.commentId };
     }
   }
 }

@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { BranchActions, BranchRow, BranchTable } from "../core/branch.js";
+import {
+  type BranchActions,
+  type BranchRow,
+  type BranchTable,
+  deleteRefusal,
+} from "../core/branch.js";
 import type { ReviewService } from "../core/review.js";
 import { press, render } from "../testing/keys.js";
 
@@ -35,6 +40,7 @@ function actions(over: Partial<BranchActions> = {}): BranchActions {
     repository: "demo",
     load: vi.fn(async () => table),
     deleteBranch: vi.fn(async () => {}),
+    refusal: (row) => deleteRefusal(row, {}),
     switchBranch: vi.fn(async () => {}),
     consoleUrl: (b) => `https://console/${b}`,
     ...over,
@@ -153,7 +159,7 @@ describe("BranchesApp", () => {
     await press(stdin, "d");
     expect(lastFrame()).toContain("main is the default branch.");
     await press(stdin, "j", "d");
-    expect(lastFrame()).toContain("feature/login has an open pull request.");
+    expect(lastFrame()).toContain("feature/login has an open pull request (#");
     await press(stdin, "j", "d");
     expect(lastFrame()).toContain("Delete origin/done on CodeCommit? (Enter/y, Esc/n)");
     await press(stdin, "n");
@@ -171,19 +177,23 @@ describe("BranchesApp", () => {
     expect(a.deleteBranch).not.toHaveBeenCalled();
   });
 
+  it("refuses what the actions refuse, such as the issues branch, without asking", async () => {
+    const { lastFrame, stdin, a } = await setup(
+      actions({
+        refusal: (row) => (row.name === "wip" ? "wip holds this repository's issues" : undefined),
+      }),
+    );
+    await press(stdin, "j", "j", "j", "d");
+    expect(lastFrame()).toContain("wip holds this repository's issues");
+    expect(lastFrame()).not.toContain("Delete origin/wip");
+    expect(a.deleteBranch).not.toHaveBeenCalled();
+  });
+
   it("deletes on y too", async () => {
     const { lastFrame, stdin, a } = await setup();
     await press(stdin, "j", "j", "d", "y");
     await vi.waitFor(() => expect(lastFrame()).toContain("Deleted origin/done."));
     expect(a.deleteBranch).toHaveBeenCalledWith(ROWS[2]);
-  });
-
-  it("refuses the destination of an open PR, and shows it in the table", async () => {
-    const { lastFrame, stdin, a } = await setup();
-    expect(lastFrame()).toContain("target of #42");
-    await press(stdin, ">", "d");
-    expect(lastFrame()).toContain("release is the destination of an open pull request (#42).");
-    expect(a.deleteBranch).not.toHaveBeenCalled();
   });
 
   it("shows why an action failed", async () => {

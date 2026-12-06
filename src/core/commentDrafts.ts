@@ -552,6 +552,8 @@ export function draftStorage(store: LocalState["drafts"], region: string): Draft
 export interface Carried {
   readonly carried: number;
   readonly replies: number;
+  /** Removing them from the closed PR failed, so a copy is still there. */
+  readonly kept?: true;
 }
 
 /**
@@ -574,10 +576,14 @@ export async function carryDrafts(
   // Loaded first so the merge on save keeps the drafts the target already has.
   const target = await storage.load(toKey);
   await storage.save(toKey, [...target.drafts, ...drafts.map((d) => carryDraft(d, fromId))]);
-  await storage.save(fromKey, []);
+  const kept = await storage.save(fromKey, []).then(
+    () => false,
+    () => true,
+  );
   return {
     carried: drafts.length,
     replies: drafts.filter((d) => d.target.kind === "reply").length,
+    ...(kept ? { kept: true as const } : {}),
   };
 }
 
@@ -594,10 +600,17 @@ function carryDraft(draft: CommentDraft, fromId: string): CommentDraft {
   };
 }
 
-export function describeCarried({ carried, replies }: Carried, from: string, to: string): string {
+export function describeCarried(
+  { carried, replies, kept }: Carried,
+  from: string,
+  to: string,
+): string {
   const moved = `Moved ${carried} draft${carried === 1 ? "" : "s"} from #${from} to #${to}.`;
-  if (replies === 0) return moved;
-  return replies === 1
-    ? `${moved} 1 reply to a comment on #${from} is now a general comment quoting it.`
-    : `${moved} ${replies} replies to comments on #${from} are now general comments quoting them.`;
+  const quoted =
+    replies === 0
+      ? ""
+      : replies === 1
+        ? ` 1 reply to a comment on #${from} is now a general comment quoting it.`
+        : ` ${replies} replies to comments on #${from} are now general comments quoting them.`;
+  return `${moved}${quoted}${kept ? ` A copy is still on #${from}: delete it there.` : ""}`;
 }

@@ -4,7 +4,6 @@ import {
   type BranchActions,
   type BranchRow,
   type BranchTable,
-  destinationError,
   rulesSummary,
   STATE_LABEL,
   targetLabel,
@@ -165,13 +164,9 @@ export function BranchesApp({ actions, service, start, onCreate, onSwitch }: Pro
           exit();
         }
       } else if (input === "d") {
-        if (selected.isDefault) {
-          setNote({ text: `${selected.name} is the default branch.`, error: true });
-        } else if (selected.state === "open") {
-          setNote({ text: `${selected.name} has an open pull request.`, error: true });
-        } else if (selected.target) {
-          setNote({ text: destinationError(selected.name, selected.target.id), error: true });
-        } else setConfirmDelete(selected);
+        const refused = actions.refusal(selected);
+        if (refused) setNote({ text: refused, error: true });
+        else setConfirmDelete(selected);
       } else if (input === " ") {
         const switchBranch = actions.switchBranch;
         if (!switchBranch)
