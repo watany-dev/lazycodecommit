@@ -216,6 +216,57 @@ describe("HomeApp", () => {
     await vi.waitFor(() => expect(lastFrame()).toContain("sandbox"));
   });
 
+  it("keeps the cursor on the same PR when a refresh reorders the list", async () => {
+    const before = [awaiting("11", "Add retry"), awaiting("13", "Third"), awaiting("14", "Fourth")];
+    const after = [awaiting("15", "Newest"), ...before];
+    const fetch = vi.fn(async () => inbox(fetch.mock.calls.length > 1 ? after : before));
+    const { stdin, lastFrame, a } = await setup(actions({ fetch }));
+    await vi.waitFor(() => expect(a.save).toHaveBeenCalledOnce());
+    await press(stdin, "j");
+    await vi.waitFor(() => expect(lastFrame()).toMatch(/^ *> .*#13/m));
+    await press(stdin, "R");
+    await vi.waitFor(() => expect(lastFrame()).toContain("Newest"));
+    expect(lastFrame()).toMatch(/^ *> .*#13/m);
+    await press(stdin, "j");
+    expect(lastFrame()).toMatch(/^ *> .*#14/m);
+  });
+
+  it("moves to the next PR when the selected one leaves the list", async () => {
+    const before = [awaiting("11", "Add retry"), awaiting("13", "Third"), awaiting("14", "Fourth")];
+    const after = [awaiting("11", "Add retry"), awaiting("14", "Fourth")];
+    const fetch = vi.fn(async () => inbox(fetch.mock.calls.length > 1 ? after : before));
+    const { stdin, lastFrame, a } = await setup(actions({ fetch }));
+    await vi.waitFor(() => expect(a.save).toHaveBeenCalledOnce());
+    await press(stdin, "j");
+    await vi.waitFor(() => expect(lastFrame()).toMatch(/^ *> .*#13/m));
+    await press(stdin, "R");
+    await vi.waitFor(() => expect(lastFrame()).not.toContain("Third"));
+    expect(lastFrame()).toMatch(/^ *> .*#14/m);
+  });
+
+  it("starts a new refresh on R while one is running, and drops the older one", async () => {
+    let finishStale: (v: Inbox) => void = () => {};
+    const stale = awaiting("16", "Stale");
+    const fetch = vi.fn((): Promise<Inbox> => {
+      const n = fetch.mock.calls.length;
+      if (n === 1) return Promise.resolve(inbox(FRESH));
+      if (n === 2) return new Promise<Inbox>((r) => (finishStale = r));
+      return Promise.resolve(inbox([awaiting("17", "Latest")]));
+    });
+    const { stdin, lastFrame, a } = await setup(actions({ fetch }));
+    await vi.waitFor(() => expect(a.save).toHaveBeenCalledOnce());
+    await press(stdin, "R");
+    await vi.waitFor(() => expect(lastFrame()).toContain("refreshing…"));
+    await press(stdin, "R");
+    await vi.waitFor(() => expect(lastFrame()).toContain("Latest"));
+    finishStale(inbox([stale]));
+    await settle();
+    expect(lastFrame()).toContain("Latest");
+    expect(lastFrame()).not.toContain("Stale");
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(a.details).not.toHaveBeenCalledWith(stale);
+  });
+
   it("switches sections with ] and [, and goes to the first and last PR with < and >", async () => {
     const three = inbox([awaiting("11", "Add retry"), awaiting("13", "Third"), mine("21", "Mine")]);
     const { stdin, lastFrame, a } = await setup(actions({ fetch: vi.fn(async () => three) }));
