@@ -121,7 +121,11 @@ export function BrowseApp({ actions, path: startPath, onSwitch }: Props) {
   const maxScroll = Math.max(lines.length - height, 0);
   const scrollTo = (n: number) => setScroll(Math.max(0, Math.min(n, maxScroll)));
 
-  const pickerBranches = (picker?.branches ?? []).filter((b) => b.includes(picker?.input ?? ""));
+  const typed = picker?.input ?? "";
+  // An exact match comes first, so typing a branch's full name and Enter opens it.
+  const pickerBranches = (picker?.branches ?? [])
+    .filter((b) => b.includes(typed))
+    .toSorted((a, b) => Number(b === typed) - Number(a === typed));
 
   async function openPicker() {
     setPicker({ branches: null, input: "" });

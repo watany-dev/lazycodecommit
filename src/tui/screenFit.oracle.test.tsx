@@ -274,7 +274,7 @@ describe("screens fit the terminal", () => {
 
 describe("the browse ref picker", () => {
   // #158: the oracle is the branch list. A typed name that is a branch opens that branch.
-  it.fails("opens the branch whose name was typed", async () => {
+  it("opens the branch whose name was typed", async () => {
     const opened: string[] = [];
     const actions = {
       repository: "demo",
