@@ -367,6 +367,24 @@ export function startMockServer(gitRoot) {
     },
     PostCommentForPullRequest: (input, c) => idempotent(input, () => postComment(input, c)),
     PostCommentReply: (input, c) => idempotent(input, () => postReply(input, c)),
+    // Only the author may edit (CommentNotCreatedByCallerException); anyone
+    // allowed DeleteCommentContent may delete, which keeps the comment, emptied.
+    UpdateComment({ commentId, content }, c) {
+      const x = comments.find((y) => y.comment.commentId === commentId);
+      if (!x) throw new ApiError("CommentDoesNotExistException", "no such comment");
+      if (x.comment.deleted) throw new ApiError("CommentDeletedException", "comment is deleted");
+      if (x.comment.authorArn !== c.caller.arn)
+        throw new ApiError("CommentNotCreatedByCallerException", "not your comment");
+      checkSize(content);
+      Object.assign(x.comment, { content, lastModifiedDate: now() });
+      return { comment: x.comment };
+    },
+    DeleteCommentContent({ commentId }) {
+      const x = comments.find((y) => y.comment.commentId === commentId);
+      if (!x) throw new ApiError("CommentDoesNotExistException", "no such comment");
+      Object.assign(x.comment, { content: "", deleted: true, lastModifiedDate: now() });
+      return { comment: x.comment };
+    },
     // One reaction per user and comment, as CodeCommit keeps them; counted on
     // the comment by short code (whether CodeCommit keys them so is a realcheck item).
     PutCommentReaction({ commentId, reactionValue }, c) {
@@ -445,6 +463,12 @@ export function startMockServer(gitRoot) {
     },
     UpdatePullRequestStatus({ pullRequestId, pullRequestStatus }, c) {
       const pr = prOf(pullRequestId);
+      // CodeCommit's API reference: a closed PR cannot be set back to OPEN.
+      if (pr.pullRequestStatus === "CLOSED" && pullRequestStatus === "OPEN")
+        throw new ApiError(
+          "InvalidPullRequestStatusUpdateException",
+          "The only valid update is from OPEN to CLOSED.",
+        );
       pr.pullRequestStatus = pullRequestStatus;
       touch(pr, "PULL_REQUEST_STATUS_CHANGED", c.caller.arn);
       return { pullRequest: view(pr) };

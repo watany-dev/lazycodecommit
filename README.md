@@ -14,7 +14,7 @@ lazygit. The command is `lazycc`. It is the successor to
 
 - Open a pull request from the branch you are on, pushing it first if needed:
   `lazycc pr create --fill --push`
-- List, view, check out, comment on, approve, merge and close pull requests
+- List, view, check out, comment on, approve, merge, close and reopen pull requests
   from the command line, with `--json` for scripts
 - An inbox across repositories: PRs awaiting your approval and your own open
   PRs, with unread markers (`lazycc`, or `lazycc status` as text)
@@ -139,16 +139,19 @@ is optional, the current branch's open PR is used.
 | `lazycc status` | The inbox as text: open PRs awaiting your approval, and your own open PRs with their approval rules and conflicts. ● marks activity since you last opened the PR |
 | `lazycc pr create` | Push the current branch if needed and open a PR (see below) |
 | `lazycc pr list` | List PRs. `--state open\|closed` (default `open`), `-L/--limit` (default 30): the N most recently created PRs, most recently active first, as `gh pr list`. On a terminal with no flags it opens the PR list screen |
-| `lazycc pr view [<id>]` | Show a PR. On a terminal it opens the review screen |
+| `lazycc pr view [<id>]` | Show a PR. On a terminal it opens the review screen. `--comments` adds every comment thread with its comment IDs, and prints on a terminal too |
 | `lazycc pr diff [<id>]` | Print the PR's changes as a unified diff, from the merge base to the source commit, to pipe into `delta`, `git apply` or another tool. Inside a clone with the commits it is `git diff`'s own output; otherwise it is built from the API in the same format. `--json` gives the PR and the whole diff |
 | `lazycc pr status` | Approvals, approval rules and conflicts of the current branch's PR. Needs a clone. With the config's `ci`, `pr view`, `pr status`, the review screen and the home screen add CodeBuild and CodePipeline results ([CI results](docs/configuration.md#ci-results)) |
 | `lazycc pr checkout <id>` | Fetch the PR's source branch and switch to it, fast-forwarding an existing local branch. Needs a clone |
-| `lazycc pr comment [<id>]` | Comment with `-b text`, `-F file` (`-F -` for stdin), or the editor on a terminal. Closed PRs can be commented on too |
+| `lazycc pr comment [<id>]` | Comment with `-b text`, `-F file` (`-F -` for stdin), or the editor on a terminal. Closed PRs can be commented on too. `--path file --line n` comments on a line of the new version (`--before`: of the old one), `--reply-to <comment-id>` replies, `--edit <comment-id>` edits your comment (the editor starts from its text), `--delete <comment-id>` deletes it after asking (`--yes` skips the question; required without a terminal). Comment IDs come from `pr view --comments` |
+| `lazycc pr drafts [<id>]` | List the comments saved as drafts on the review screen (`Tab`). `--submit` posts them as `S` does: in order, stopping at the first refusal, holding back an inline draft whose line changed in new commits (exit code 1 for either) |
 | `lazycc pr approve [<id>]` | Approve; `--revoke` takes the approval back |
 | `lazycc pr merge [<id>]` | Merge with one of `--ff`, `--squash`, `--three-way`, or without a flag by the config's `pr.mergeOption`. Refuses if the source branch moved since the PR was read |
 | `lazycc pr close [<id>]` | Close without merging |
+| `lazycc pr reopen <id>` | Open a new PR from a closed one's branches, title and description. CodeCommit cannot set a closed PR back to open, so the new PR has a new id and none of the old comments or approvals. Exits 1 if one from the same branches is already open |
 | `lazycc pr edit [<id>]` | Change the title with `-t`, the description with `-b text` or `-F file` (`-F -` for stdin), or both in the editor on a terminal. Only the fields that changed are sent; an empty body clears the description |
 | `lazycc branch` | Branches with their PR state, ahead/behind counts against the default branch, last commit and approval rules. On a terminal it opens the branch screen |
+| `lazycc branch delete <name>` | Delete a branch on CodeCommit (not the local one) after asking; `--yes` skips the question, and is required without a terminal. Refuses the default branch and a branch with an open PR, and a branch that moved while the question was open |
 | `lazycc browse [<repo>]` | Read a repository's tree and files through the API, no clone needed. `--ref` picks a branch or a full 40-character commit ID (default: the default branch), `--path` where to start. On a terminal it opens the browse screen; otherwise it prints the folder listing or the file |
 | `lazycc clone <repo> [<dir>]` | Clone by name. `--protocol https\|ssh\|grc` (default `https`; `grc` is [git-remote-codecommit](https://github.com/aws/git-remote-codecommit)). Flags after `--` go to `git clone` |
 | `lazycc completion bash\|zsh\|fish` | Print a completion script |
@@ -251,7 +254,7 @@ opens on that picker.
   review-codecommit. `n`/`N` move between files, `f` or `Ctrl+g` lists them,
   `c` comments on the PR, `C` on the cursor line, `R` replies, `a` approves,
   `m` or `M` merges (opening on the
-  config's `pr.mergeOption`), `x` closes, `A` shows the activity. In a comment
+  config's `pr.mergeOption`), `x` closes (on a closed PR, opens a new one from its branches), `A` shows the activity. In a comment
   box `Enter` posts and `Tab` keeps a draft; `D` lists the drafts and `S`
   there posts them all. With the config's `ci`, the CodeBuild and CodePipeline
   results of the PR's commit show in the header. Inside a clone the diff comes

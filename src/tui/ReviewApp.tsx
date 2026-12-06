@@ -5,17 +5,15 @@ import { type BlobTexts, blobKey, fetchBlobTexts, streamBlobTexts } from "../cor
 import type { Checks } from "../core/checks.js";
 import {
   type CommentDraft,
-  type Commits,
   type DraftLocation,
   type DraftTarget,
   draftKey,
   editDraft,
-  lineReader,
   newDraft,
   postAnyway,
-  reanchor,
+  postPullRequestDrafts,
   type StoredDrafts,
-  submitDrafts,
+  tipOf,
 } from "../core/commentDrafts.js";
 import {
   type CommentThread,
@@ -45,11 +43,6 @@ type Screen = "prs" | "detail" | "activity";
 
 type InlineLocation = Omit<DraftLocation, "lineText">;
 
-/** Where an inline draft is posted: its location without the line text kept to notice moves. */
-function inlineLocation({ lineText: _lineText, ...location }: DraftLocation): InlineLocation {
-  return location;
-}
-
 interface PaginationState {
   currentCursor: PaginationCursor;
   nextCursor: PaginationCursor;
@@ -73,14 +66,6 @@ function createInitialPagination(): PaginationState {
     previousCursors: [],
     hasNextPage: false,
   };
-}
-
-/** The commits a comment is posted against, or undefined when the PR has none. */
-function tipOf(pr: PullRequest | null): Commits | undefined {
-  const t = pr?.pullRequestTargets?.[0];
-  return t?.destinationCommit && t.sourceCommit
-    ? { beforeCommitId: t.destinationCommit, afterCommitId: t.sourceCommit }
-    : undefined;
 }
 
 /** Where the review screen starts: the PR list (`pr list`) or one PR (`pr view`). */
@@ -221,44 +206,17 @@ export function App({ service, repository, start, onExit }: AppProps) {
     setDraftError(null);
     let moved = false;
     try {
-      // CodeCommit posts against the current tip only, so read it first.
-      const detail = await service.getPullRequestDetail(pullRequestId, selectedRepo);
-      const tip = tipOf(detail.pullRequest);
-      if (!tip) throw new Error("The pull request has no commits to comment on.");
-      const old = tipOf(prDetail);
-      moved =
-        old?.afterCommitId !== tip.afterCommitId || old?.beforeCommitId !== tip.beforeCommitId;
-      const lineAt = await lineReader(
-        draftsRef.current,
-        tip,
-        detail.differences,
-        async (blobId) => {
-          const blob = await service.getBlobContent(selectedRepo, blobId);
-          return "text" in blob ? blob.text : undefined;
-        },
-      );
-      const anchored = await storeDrafts(key, reanchor(draftsRef.current, tip, lineAt));
-      const result = await submitDrafts(anchored, {
+      const result = await postPullRequestDrafts({
+        service,
+        repository: selectedRepo,
+        pullRequestId,
+        current: () => draftsRef.current,
         save: (list) => storeDrafts(key, list),
         progress: (done, total) => setDraftProgress({ done, total }),
-        post: async (draft, on, token) => {
-          const { target, content } = draft;
-          if (target.kind === "reply") {
-            await service.postCommentReply({
-              inReplyTo: target.inReplyTo,
-              content,
-              clientRequestToken: token,
-            });
-            return;
-          }
-          await service.postComment({
-            pullRequestId,
-            repositoryName: selectedRepo,
-            ...on,
-            content,
-            clientRequestToken: token,
-            ...(target.kind === "inline" ? { location: inlineLocation(target.location) } : {}),
-          });
+        onTip: (tip) => {
+          const old = tipOf(prDetail);
+          moved =
+            old?.afterCommitId !== tip.afterCommitId || old?.beforeCommitId !== tip.beforeCommitId;
         },
       });
       const movedLeft = result.remaining.filter((d) => d.problem?.kind === "moved").length;
@@ -344,6 +302,18 @@ export function App({ service, repository, start, onExit }: AppProps) {
       leaveClosedPullRequest(prDetail.pullRequestId);
     },
     (err) => formatErrorMessage(err, "close"),
+  );
+
+  /** A reopen added a PR the list has not read: read it again on the way back. */
+  const listStaleRef = useRef(false);
+  const reopenAction = useAsyncAction(
+    async () => {
+      if (!prDetail?.pullRequestId || !service.reopenPullRequest) return;
+      const id = await service.reopenPullRequest(prDetail.pullRequestId, selectedRepo);
+      listStaleRef.current = true;
+      await loadPullRequestDetail(id);
+    },
+    (err) => formatErrorMessage(err),
   );
 
   const updateCommentAction = useAsyncAction(
@@ -451,10 +421,6 @@ export function App({ service, repository, start, onExit }: AppProps) {
     });
   }
 
-  /**
-   * Wrapper for async operations with automatic loading/error state management.
-   * Eliminates repetitive try-catch-finally patterns.
-   */
   async function withLoadingState<T>(
     operation: () => Promise<T>,
     onError?: (err: unknown) => void,
@@ -572,7 +538,7 @@ export function App({ service, repository, start, onExit }: AppProps) {
       setCommitDiffTexts(new Map());
       commitsPromiseRef.current = Promise.resolve([]);
 
-      // Background: blob texts (batched so each arrival does not rebuild all lines)
+      // Batched so each arrival does not rebuild all lines.
       type BlobUpdate =
         | { key: string; status: "loaded"; texts: BlobTexts }
         | { key: string; status: "error" };
@@ -606,7 +572,7 @@ export function App({ service, repository, start, onExit }: AppProps) {
         },
       }).then(() => blobBatcher.flush());
 
-      // Background: commits (parent-chain walk cannot be parallelized)
+      // The parent-chain walk cannot be parallelized.
       const sourceCommit = detail.pullRequest.pullRequestTargets?.[0]?.sourceCommit;
       const mergeBase = detail.pullRequest.pullRequestTargets?.[0]?.mergeBase;
       if (sourceCommit && mergeBase) {
@@ -621,12 +587,11 @@ export function App({ service, repository, start, onExit }: AppProps) {
         );
       }
 
-      // Background: approvals
       const revisionId = detail.pullRequest.revisionId;
       if (revisionId) void reloadApprovals(pullRequestId, revisionId, loadId);
 
-      // Background: CI. Each lookup's failure is inside the result; a failure
-      // to load the CI clients at all leaves the line out.
+      // Each lookup's failure is inside the result; a failure to load the CI
+      // clients at all leaves the line out.
       if (service.checks && sourceCommit) {
         service.checks({ repository: selectedRepo, sourceCommit }).then(
           (loaded) => {
@@ -636,7 +601,6 @@ export function App({ service, repository, start, onExit }: AppProps) {
         );
       }
 
-      // Background: reactions
       void reloadReactions(detail.commentThreads, loadId);
     });
   }
@@ -771,8 +735,14 @@ export function App({ service, repository, start, onExit }: AppProps) {
 
   /** Esc. At the top (lazycc pr view or pr list on its own) it stays, as in lazygit: q quits. */
   function handleBack() {
-    if (screen === "detail" && hasList) setScreen("prs");
-    else onExit?.();
+    if (screen === "detail" && hasList) {
+      setScreen("prs");
+      if (listStaleRef.current) {
+        listStaleRef.current = false;
+        setPagination(createInitialPagination());
+        void loadPullRequests(repository, statusFilter);
+      }
+    } else onExit?.();
   }
 
   /**
@@ -840,6 +810,8 @@ export function App({ service, repository, start, onExit }: AppProps) {
       if (!prDetail) return null;
       return (
         <PullRequestDetail
+          // A reopen shows the new PR here: its screen starts afresh.
+          key={prDetail.pullRequestId}
           pullRequest={prDetail}
           differences={prDifferences}
           commentThreads={commentThreads}
@@ -858,6 +830,7 @@ export function App({ service, repository, start, onExit }: AppProps) {
             preferred: service.mergeStrategy,
           }}
           close={closePRAction}
+          reopen={service.reopenPullRequest ? reopenAction : undefined}
           commitView={{
             commits,
             differences: commitDifferences,
