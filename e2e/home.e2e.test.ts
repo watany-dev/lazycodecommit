@@ -38,10 +38,12 @@ describe("home", () => {
 
     await t.press(KEY.enter);
     await t.waitFor("PR #1: Colleague change");
-    expect(t.screen()).toContain("Rules: ✗ Not approved (0/1 rules satisfied)");
+    // The rules load after the PR.
+    await t.waitFor("Rules: ✗ Not approved (0/1 rules satisfied)");
     await t.press(KEY.esc);
-    const back = await t.waitFor("Colleague change");
-    expect(row(back, "Colleague change")).not.toContain("●");
+    await t.waitFor(
+      (s) => row(s, "Colleague change") !== "" && !row(s, "Colleague change").includes("●"),
+    );
 
     await t.press(KEY.tab);
     await t.waitFor("My change");
